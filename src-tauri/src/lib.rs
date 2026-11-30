@@ -190,6 +190,37 @@ fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("读取失败（可能不是 UTF-8 文本）：{e}"))
 }
 
+/// 文件/目录元信息（同步面板展示同步文件夹与同步包状态用）。
+/// 路径不存在不算错误：exists=false 返回，其余字段为空。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub exists: bool,
+    pub is_dir: bool,
+    pub size_bytes: Option<u64>,
+    pub modified_at: Option<u64>, // 最后修改时间，epoch 毫秒
+}
+
+#[tauri::command]
+fn file_info(path: String) -> FileInfo {
+    match std::fs::metadata(path.trim()) {
+        Ok(meta) => {
+            let modified_at = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
+            FileInfo {
+                exists: true,
+                is_dir: meta.is_dir(),
+                size_bytes: if meta.is_file() { Some(meta.len()) } else { None },
+                modified_at,
+            }
+        }
+        Err(_) => FileInfo { exists: false, is_dir: false, size_bytes: None, modified_at: None },
+    }
+}
+
 /// 用系统默认浏览器打开 http/https 链接（知识库来源溯源用）。
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
@@ -340,6 +371,7 @@ pub fn run() {
             mcp::mcp_audit_tail,
             chat_send,
             read_text_file,
+            file_info,
             read_binary_file_base64,
             write_text_file,
             open_url,

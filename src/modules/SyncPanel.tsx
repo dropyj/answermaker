@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { documentDir } from "@tauri-apps/api/path";
 import type { Account, CalEvent, Note, Project, ProjectLink, SystemEntry, Todo } from "../types";
 import { call, isTauri } from "../bridge";
 import { decryptAllItems, isUnlocked } from "../crypto";
 import {
-  buildSyncPackage, changePassword, checkServerHealth, checkSyncPassphrase, createInvite, fetchMe, getDevice, listInvites, listServerPackages, listSessions,
+  buildSyncPackage, changePassword, checkServerHealth, checkSyncPassphrase, createInvite, fetchMe, formatBytes, getDevice, listInvites, listServerPackages, listSessions,
   loadSyncSettings, login, logout, openSyncPackage, pullFromServer, pullVersionFromServer, pushToServer, register, revokeSession,
-  saveSyncSettings, setDeviceName, setSyncPassphrase, SYNC_FILENAME, SyncServerError,
+  saveSyncSettings, setDeviceName, setSyncPassphrase, suggestedSyncFolder, SYNC_FILENAME, syncPackagePath, SyncServerError,
   type InviteInfo, type ServerPackageInfo, type ServerSessionInfo, type SyncChannel, type SyncPayload, type SyncSettings,
 } from "../sync";
+
+/** Rust file_info 命令的返回（路径不存在时 exists=false，不抛错）。 */
+interface FileInfoResult { exists: boolean; isDir: boolean; sizeBytes: number | null; modifiedAt: number | null }
 
 /** 数据签名（项6）：同步负载七类数据的长度 + 内容哈希；与上次同步签名不一致即视为本地有未同步变更。 */
 function dataSignature(d: SyncData): string {
@@ -182,6 +187,50 @@ export default function SyncPanel({ data, onMerge }: {
 
   const save = (next: SyncSettings) => { setSettings(next); saveSyncSettings(next); };
 
+  /* ---- 本地同步文件夹状态（项1）：文件夹与包文件的存在/大小/修改时间 ---- */
+  const [folderInfo, setFolderInfo] = useState<FileInfoResult | null>(null);
+  const [pkgInfo, setPkgInfo] = useState<FileInfoResult | null>(null);
+  const [suggestedFolder, setSuggestedFolder] = useState("");
+
+  const refreshFileStatus = async (folder: string) => {
+    const f = folder.trim();
+    if (!isTauri() || !f) { setFolderInfo(null); setPkgInfo(null); return; }
+    try { setFolderInfo(await call<FileInfoResult>("file_info", { path: f })); } catch { setFolderInfo(null); }
+    try { setPkgInfo(await call<FileInfoResult>("file_info", { path: syncPackagePath(f) })); } catch { setPkgInfo(null); }
+  };
+
+  // 挂载与文件夹路径变化（防抖 600ms，避免逐字输入时反复 stat 半截路径）时刷新包文件状态
+  useEffect(() => {
+    const t = setTimeout(() => { void refreshFileStatus(settings.folderPath); }, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.folderPath]);
+
+  // 建议默认文件夹只算一次：桌面端取文档目录，浏览器预览给示例文本
+  useEffect(() => {
+    if (isTauri()) {
+      void documentDir().then((d) => setSuggestedFolder(suggestedSyncFolder(d))).catch(() => { /* 拿不到文档目录就不显示建议路径 */ });
+    } else {
+      setSuggestedFolder("~/Documents/AnswerMakerSync");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickFolder = async () => {
+    setError("");
+    if (!isTauri()) { setError("选择文件夹仅桌面端可用，浏览器预览请在输入框里手动填写路径"); return; }
+    try {
+      const picked = await openDialog({ directory: true, multiple: false, title: "选择同步文件夹", defaultPath: settings.folderPath.trim() || undefined });
+      if (typeof picked === "string" && picked) save({ ...settings, folderPath: picked });
+    } catch (e) { setError(`打开文件夹选择器失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
+
+  const openFolder = async () => {
+    setError("");
+    try { await call("open_path", { path: settings.folderPath.trim() }); }
+    catch (e) { setError(`打开文件夹失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
+
   const doSetPassphrase = async () => {
     setError(""); setMsg("");
     if (pass.length < 6) { setError("同步口令至少 6 位"); return; }
@@ -226,9 +275,10 @@ export default function SyncPanel({ data, onMerge }: {
       const payload = await buildPayload();
       const text = await buildSyncPackage(payload, pass);
       if (isTauri() && settings.folderPath && settings.channel !== "server") {
-        const path = `${settings.folderPath.replace(/[\\/]+$/, "")}/${SYNC_FILENAME}`;
+        const path = syncPackagePath(settings.folderPath);
         await call("write_text_file", { path, contents: text });
         setMsg(`已导出加密同步包到 ${path}（保险库${payload.vault ? `含 ${payload.vault.length} 条明文条目加密打包` : "未解锁，本次不含保险库条目"}）。通道里只有密文。`);
+        void refreshFileStatus(settings.folderPath);
       } else {
         download(text);
         setMsg(isTauri()
@@ -255,8 +305,9 @@ export default function SyncPanel({ data, onMerge }: {
   const doImportFromFolder = async () => {
     if (!settings.folderPath) { setError("请先填写同步文件夹路径"); return; }
     try {
-      const text = await call<string>("read_text_file", { path: `${settings.folderPath.replace(/[\\/]+$/, "")}/${SYNC_FILENAME}` });
+      const text = await call<string>("read_text_file", { path: syncPackagePath(settings.folderPath) });
       await doImportText(text);
+      void refreshFileStatus(settings.folderPath);
     } catch (e) { setError(`读取同步包失败：${e instanceof Error ? e.message : String(e)}`); }
   };
 
@@ -431,7 +482,42 @@ export default function SyncPanel({ data, onMerge }: {
           <option value="server">通道：自托管服务器端点（已实现）</option>
         </select>
         {settings.channel !== "server" && (
-          <input placeholder="同步文件夹路径，如 D:\\Cloud\\AnswerMaker 或 ~/git/answermaker-sync" value={settings.folderPath} onChange={(e) => save({ ...settings, folderPath: e.target.value })} />
+          <div className="span-all">
+            <strong>本地同步文件夹</strong>
+            <div>
+              <span className="dim">当前文件夹：</span>
+              {settings.folderPath.trim()
+                ? <code className="mono">{settings.folderPath}</code>
+                : <span className="dim">未设置（未设置时导出会降级为下载文件）</span>}
+            </div>
+            {settings.folderPath.trim() !== "" && (
+              <div className="dim">
+                同步包文件：<code className="mono">{syncPackagePath(settings.folderPath)}</code>
+                <br />
+                状态：
+                {!isTauri()
+                  ? "浏览器预览不可读本地文件（桌面端会显示包文件是否存在、大小与最后修改时间）"
+                  : pkgInfo === null
+                    ? "读取中…"
+                    : pkgInfo.exists
+                      ? <>已存在 · {formatBytes(pkgInfo.sizeBytes ?? 0)}{pkgInfo.modifiedAt ? ` · 最后修改 ${new Date(pkgInfo.modifiedAt).toLocaleString()}` : ""}</>
+                      : "尚不存在（点下方「立即导出同步包」后生成；文件夹不存在时导出会自动创建）"}
+                {isTauri() && folderInfo !== null && !folderInfo.exists && "（注意：该文件夹目前还不存在，导出时会自动创建）"}
+              </div>
+            )}
+            <input placeholder="手动输入同步文件夹路径，如 D:\Cloud\AnswerMaker 或 ~/git/answermaker-sync" value={settings.folderPath} onChange={(e) => save({ ...settings, folderPath: e.target.value })} />
+            <div className="row" style={{ margin: "4px 0" }}>
+              <button onClick={() => void pickFolder()}>选择文件夹…</button>
+              <button disabled={!settings.folderPath.trim() || !isTauri() || folderInfo?.exists === false} onClick={() => void openFolder()}>打开文件夹</button>
+              {!settings.folderPath.trim() && suggestedFolder && (
+                <button onClick={() => save({ ...settings, folderPath: suggestedFolder })}>使用建议路径</button>
+              )}
+            </div>
+            {!settings.folderPath.trim() && suggestedFolder && (
+              <span className="dim">建议默认位置：<code className="mono">{suggestedFolder}</code>（点「使用建议路径」只是填入，不会自动创建文件夹，导出时才建）</span>
+            )}
+            {!isTauri() && <span className="dim">「选择文件夹 / 打开文件夹」仅桌面端可用，浏览器预览请手动输入路径。</span>}
+          </div>
         )}
         {settings.channel === "server" && (
           <>

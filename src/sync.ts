@@ -51,6 +51,28 @@ const DEVICE_KEY = "am_device";
 const VERIFY_TEXT = "answermaker-sync-verifier-v1";
 export const SYNC_FILENAME = "AnswerMaker-sync.amsync";
 
+/** 路径拼接（纯函数）：去掉 dir 尾部分隔符后，按 dir 自身的分隔符风格（\ 或 /）拼上 name。 */
+export function joinSyncPath(dir: string, name: string): string {
+  const d = dir.trim().replace(/[\\/]+$/, "");
+  if (!d) return name;
+  return `${d}${d.includes("\\") ? "\\" : "/"}${name}`;
+}
+
+/** 同步包在同步文件夹中的完整路径（面板展示与实际读写共用同一拼接，避免两处不一致）。 */
+export const syncPackagePath = (folderPath: string): string => joinSyncPath(folderPath, SYNC_FILENAME);
+
+/** 建议的默认同步文件夹：文档目录下的 AnswerMakerSync 子目录。 */
+export const suggestedSyncFolder = (docDir: string): string => joinSyncPath(docDir, "AnswerMakerSync");
+
+/** 文件大小人类可读（纯函数）：B / KB / MB / GB。 */
+export function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
 const b64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buf as ArrayBuffer)));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
