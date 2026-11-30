@@ -117,6 +117,42 @@ summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 .chatlog { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 10px; padding-bottom: 12px; }
 .msg { scroll-margin-top: 8px; }
 .msg-kind { font-size: 10px; letter-spacing: .04em; opacity: .68; margin-bottom: 4px; }
+.chatlog-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
+.chatlog-wrap .chatlog { flex: 1; }
+.scroll-down-btn { position: absolute; right: 14px; bottom: 12px; width: 34px; height: 34px; min-width: 34px; padding: 0; border-radius: 50%; background: #fff; border: 1px solid #dbe1ee; color: var(--accent-strong); font-size: 13px; display: flex; align-items: center; justify-content: center; align-self: auto; box-shadow: 0 6px 18px rgba(31, 45, 90, .14); z-index: 5; }
+.scroll-down-btn:hover:not(:disabled) { background: var(--accent-softer); }
+.stop-btn { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid #f2c1bd; background: #fdecea; color: #b3261e; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; align-self: auto; white-space: nowrap; cursor: pointer; transition: background .15s ease, transform .12s ease; }
+.stop-btn:hover:not(:disabled) { background: #fbdeda; }
+.stop-btn:active:not(:disabled) { transform: scale(.97); }
+
+/* ===== Assistant Markdown 正文（.msg .md 作用域） ===== */
+.msg .md { white-space: normal; overflow-wrap: anywhere; }
+.msg .md > :first-child { margin-top: 0; }
+.msg .md > :last-child { margin-bottom: 0; }
+.msg .md p { margin: 6px 0; }
+.msg .md h1, .msg .md h2, .msg .md h3, .msg .md h4, .msg .md h5, .msg .md h6 { margin: 12px 0 6px; line-height: 1.35; }
+.msg .md h1 { font-size: 19px; }
+.msg .md h2 { font-size: 17px; }
+.msg .md h3 { font-size: 15.5px; }
+.msg .md h4, .msg .md h5, .msg .md h6 { font-size: 14px; }
+.msg .md ul, .msg .md ol { margin: 6px 0; padding-left: 22px; }
+.msg .md li { margin: 2px 0; }
+.msg .md li > p { margin: 2px 0; }
+.msg .md a { color: var(--accent-strong); text-decoration: none; }
+.msg .md a:hover { text-decoration: underline; }
+.msg .md code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .88em; background: #f1f2f8; border-radius: 5px; padding: 1px 5px; }
+.msg .md pre { background: #f6f7fb; border: 1px solid #e6eaf3; border-radius: 8px; padding: 10px 12px; margin: 8px 0; overflow-x: auto; line-height: 1.55; }
+.msg .md pre code { background: transparent; padding: 0; border-radius: 0; font-size: 12.5px; }
+.msg .md blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px solid var(--accent-border); color: #5b6578; }
+.msg .md blockquote > :first-child { margin-top: 0; }
+.msg .md blockquote > :last-child { margin-bottom: 0; }
+.msg .md table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.msg .md th, .msg .md td { border: 1px solid #e3e6f0; padding: 5px 9px; text-align: left; }
+.msg .md th { background: #f6f7fb; font-weight: 600; }
+.msg .md hr { border: 0; border-top: 1px solid #e6eaf3; margin: 12px 0; }
+.msg .md img { max-width: 100%; border-radius: 8px; }
+.msg .md.streaming::after { content: ""; display: inline-block; width: 8px; height: 15px; margin-left: 3px; vertical-align: -2px; background: var(--accent); animation: md-caret-blink 1s steps(2, start) infinite; }
+@keyframes md-caret-blink { 50% { opacity: 0; } }
 
 .rounds { width: 240px; flex-shrink: 0; align-self: flex-start; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; background: #fff; border: 1px solid #e3e6f0; border-radius: 14px; padding: 8px; }
 .rounds-title { font-size: 12px; font-weight: 700; color: #5b6578; padding: 6px 8px 8px; letter-spacing: .02em; }

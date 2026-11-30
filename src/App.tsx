@@ -23,6 +23,7 @@ import VaultHitCard from "./modules/VaultHitCard";
 import { MODELS, MODES, mockReply, ollamaChatStream, ragFallbackReply, retrieveAsync, searchReply } from "./modules/Chat";
 import { StreamPartialError } from "./streaming";
 import { resolveApiKey, streamApiChat, type ApiProviderId } from "./apiProviders";
+import { renderMarkdown } from "./markdown";
 import { searchVault } from "./modules/vaultSearch";
 import { searchFiles } from "./files";
 import { tokenize, chunkText, saveChunks } from "./search";
@@ -92,12 +93,20 @@ async function streamAssistant(
     setMessages([...history, { ...template, text }]);
   } catch (e) {
     window.clearTimeout(flushTimer);
-    if (e instanceof StreamPartialError && e.partial) {
-      setMessages([...history, { ...template, text: `${e.partial}\n\n（连接中断，已保留部分回复）` }]);
+    if (e instanceof StreamPartialError && (e.partial || e.stopped)) {
+      // 用户停止与连接中断尾注不同；已生成部分一律保留（随后按现有流程落盘）
+      const note = e.stopped ? "（已停止生成）" : "（连接中断，已保留部分回复）";
+      setMessages([...history, { ...template, text: e.partial ? `${e.partial}\n\n${note}` : note }]);
       return;
     }
     throw e;
   }
+}
+
+/** Assistant 正文：Markdown 渲染（marked + DOMPurify，见 markdown.ts）；流式尾部带闪烁光标。 */
+function MarkdownBody({ text, streaming }: { text: string; streaming?: boolean }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return <div className={streaming ? "md streaming" : "md"} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /**
@@ -308,6 +317,11 @@ export default function App() {
   const [secretReqs, setSecretReqs] = useState<SecretRequest[]>([]);
   const chatlogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // 流式停止：当前流的 AbortController（「停止生成」按钮 abort 它）；滚动跟随：贴底状态
+  const streamCtrlRef = useRef<AbortController | null>(null);
+  const stickBottomRef = useRef(true);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const stopStreaming = () => { streamCtrlRef.current?.abort(); };
 
   const refreshSecretReqs = useCallback(async () => {
     if (!isTauri()) return;
@@ -615,11 +629,28 @@ export default function App() {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
 
-  // 新消息自动滚到底部
+  // 滚动跟随：仅当用户贴在底部（距底 < 80px）时新消息/流式增量才自动拉底；
+  // 用户上翻看历史时不打扰，改由「回到底部」按钮恢复跟随。
   useEffect(() => {
     const el = chatlogRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stickBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [messages, sending]);
+
+  const onChatlogScroll = () => {
+    const el = chatlogRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stickBottomRef.current = nearBottom;
+    setShowScrollDown(!nearBottom);
+  };
+
+  const jumpToBottom = () => {
+    const el = chatlogRef.current;
+    if (!el) return;
+    stickBottomRef.current = true;
+    setShowScrollDown(false);
+    el.scrollTop = el.scrollHeight;
+  };
 
   const rounds = useMemo(
     () => messages
@@ -641,6 +672,8 @@ export default function App() {
   const send = async () => {
     const q = input.trim();
     if (!q || sending) return;
+    stickBottomRef.current = true; // 自己发新消息：恢复贴底跟随
+    setShowScrollDown(false);
     // 聊天记录（项6）：首次发送时生成会话 id，之后本会话变更防抖落盘
     if (!currentSessionId) setCurrentSessionId(uid());
     chatDirtyRef.current = true;
@@ -755,9 +788,11 @@ export default function App() {
         vaultLocked: vaultLocked || undefined,
         sources: sources.length ? sources : undefined,
       };
+      const ctrl = new AbortController();
+      streamCtrlRef.current = ctrl;
       try {
         await streamAssistant(setMessages, history, template, (onToken) =>
-          ollamaChatStream(ollamaModel, history, context || undefined, onToken));
+          ollamaChatStream(ollamaModel, history, context || undefined, onToken, ctrl.signal));
       } catch {
         // 流开始前失败：走原有非流式/本地回退路径，标注不变
         const fallback = hits.length
@@ -774,7 +809,10 @@ export default function App() {
           vaultLocked: vaultLocked || undefined,
           text: `⚠ Ollama 未连接或模型未就绪，以下为本地结果。\n\n${fallback.text}`,
         }]);
-      } finally { setSending(false); setStreamActive(false); }
+      } finally {
+        setSending(false); setStreamActive(false);
+        if (streamCtrlRef.current === ctrl) streamCtrlRef.current = null;
+      }
       return;
     }
 
@@ -822,9 +860,11 @@ export default function App() {
       sources: sources.length ? sources : undefined,
       ...fallbackExtras,
     };
+    const ctrl = new AbortController();
+    streamCtrlRef.current = ctrl;
     try {
       await streamAssistant(setMessages, history, template, (onToken) =>
-        streamApiChat(provider, apiKey as string, history, context || undefined, onToken));
+        streamApiChat(provider, apiKey as string, history, context || undefined, onToken, ctrl.signal));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setMessages([...history, {
@@ -833,7 +873,10 @@ export default function App() {
         ...fallbackExtras,
         text: `请求失败（${msg}），已回退模拟。\n\n${fallback.text}`,
       }]);
-    } finally { setSending(false); setStreamActive(false); }
+    } finally {
+      setSending(false); setStreamActive(false);
+      if (streamCtrlRef.current === ctrl) streamCtrlRef.current = null;
+    }
   };
 
   const lastUserQuery = (beforeIdx: number) => {
@@ -884,7 +927,8 @@ export default function App() {
         {section === "chat" && (
           <div className="chatwrap">
             <div className="chatmain">
-              <div className="chatlog" ref={chatlogRef}>
+              <div className="chatlog-wrap">
+              <div className="chatlog" ref={chatlogRef} onScroll={onChatlogScroll}>
                 <Briefing events={events} todos={todos} notes={notes} expiringKeys={listEncItems().filter((i) => {
                   const exp = (i as { expiresAt?: string }).expiresAt;
                   if (!exp) return false;
@@ -894,7 +938,9 @@ export default function App() {
                 {messages.map((m, i) => (
                   <div key={i} id={`msg-${i}`} className={m.role === "user" ? "msg user" : "msg assistant"}>
                     {m.role === "user" && m.kind && <div className="msg-kind">{KIND_LABEL[m.kind]}</div>}
-                    <div>{m.text}</div>
+                    {m.role === "assistant"
+                      ? <MarkdownBody text={m.text} streaming={streamActive && i === messages.length - 1} />
+                      : <div>{m.text}</div>}
                     {m.createdItems && m.createdItems.length > 0 && (
                       <div className="created-cards">
                         {m.createdItems.map((c) => (
@@ -937,6 +983,12 @@ export default function App() {
                   </div>
                 ))}
                 {sending && !streamActive && <div className="msg assistant"><div>{loadingLabel}</div></div>}
+              </div>
+              {showScrollDown && (
+                <button className="scroll-down-btn" onClick={jumpToBottom} title="回到底部" aria-label="回到底部">
+                  <i className="fa-solid fa-arrow-down" aria-hidden="true" />
+                </button>
+              )}
               </div>
 
               <div className="composer">
@@ -1005,6 +1057,11 @@ export default function App() {
                   </div>
                   <div className="composer-right">
                     <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+                    {streamActive && (
+                      <button className="stop-btn" onClick={stopStreaming} title="停止生成（保留已生成部分）">
+                        <i className="fa-solid fa-stop" aria-hidden="true" /> 停止生成
+                      </button>
+                    )}
                     <button className="send-btn" disabled={sending} onClick={() => void send()} title="发送" aria-label="发送">
                       <i className="fa-solid fa-paper-plane" aria-hidden="true" />
                     </button>

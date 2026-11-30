@@ -21,7 +21,7 @@
 import {
   addVaultItem, deleteVaultItem, decryptVaultItem, hasVaultMeta, isUnlocked, listEncItems,
 } from "./crypto";
-import { SseParser, StreamPartialError, anthropicStreamToken, openAiStreamToken, sseErrorMessage } from "./streaming";
+import { SseParser, StreamPartialError, anthropicStreamToken, linkExternalAbort, openAiStreamToken, sseErrorMessage } from "./streaming";
 import type { ChatMessage } from "./types";
 
 export type ApiProviderId = "openai" | "anthropic";
@@ -196,6 +196,7 @@ async function consumeSseStream(
   tokenOf: (data: string) => string,
   label: string,
   onToken: (delta: string) => void,
+  userStopped: () => boolean = () => false,
 ): Promise<string> {
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -222,6 +223,7 @@ async function consumeSseStream(
     }
     parser.end();
   } catch (e) {
+    if (userStopped()) throw new StreamPartialError(acc, "已停止生成", true);
     if (acc) throw new StreamPartialError(acc, e instanceof Error ? e.message : String(e));
     throw e;
   }
@@ -232,6 +234,8 @@ async function consumeSseStream(
 /**
  * 真实流式调用 OpenAI / Anthropic。失败语义与 ollamaChatStream 一致：
  * 开始前失败抛普通 Error；中途失败已产出时抛 StreamPartialError。
+ * 可选 externalSignal（「停止生成」按钮）：与内部 5 分钟超时合并，abort 后
+ * 抛 StreamPartialError 且 stopped=true，UI 尾注「已停止生成」。
  */
 export async function streamApiChat(
   provider: ApiProviderId,
@@ -239,12 +243,14 @@ export async function streamApiChat(
   history: ChatMessage[],
   context: string | undefined,
   onToken: (delta: string) => void,
+  externalSignal?: AbortSignal,
 ): Promise<string> {
   const cfg = loadApiConfig()[provider];
   const base = cfg.baseUrl.replace(/\/+$/, "");
   const label = API_PROVIDER_LABELS[provider];
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 300_000);
+  const link = linkExternalAbort(ctrl, externalSignal);
   try {
     if (provider === "openai") {
       const res = await fetch(`${base}/v1/chat/completions`, {
@@ -260,7 +266,7 @@ export async function streamApiChat(
         }),
         signal: ctrl.signal,
       });
-      return await consumeSseStream(res, openAiStreamToken, label, onToken);
+      return await consumeSseStream(res, openAiStreamToken, label, onToken, link.userStopped);
     }
     const res = await fetch(`${base}/v1/messages`, {
       method: "POST",
@@ -278,8 +284,15 @@ export async function streamApiChat(
       }),
       signal: ctrl.signal,
     });
-    return await consumeSseStream(res, anthropicStreamToken, label, onToken);
+    return await consumeSseStream(res, anthropicStreamToken, label, onToken, link.userStopped);
+  } catch (e) {
+    // fetch 阶段（响应头未到）被外部停止：还没进 consumeSseStream，在这里统一转
+    if (link.userStopped() && !(e instanceof StreamPartialError)) {
+      throw new StreamPartialError("", "已停止生成", true);
+    }
+    throw e;
   } finally {
     clearTimeout(timer);
+    link.dispose();
   }
 }

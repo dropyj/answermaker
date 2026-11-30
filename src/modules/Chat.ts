@@ -1,7 +1,7 @@
 import type { ChatMessage, ChatMode, FileEntry, KnowledgeDoc, ModelId, SearchHit, SystemEntry, VaultHit } from "../types";
 import { bm25Search, searchKnowledge } from "../search";
 import { OLLAMA_BASE } from "../ollamaModels";
-import { NdjsonParser, StreamPartialError, ollamaStreamEvent } from "../streaming";
+import { NdjsonParser, StreamPartialError, linkExternalAbort, ollamaStreamEvent } from "../streaming";
 
 export const MODELS: { id: ModelId; label: string }[] = [
   { id: "ollama", label: "Ollama 本地" },
@@ -136,15 +136,20 @@ return text;
  * - 流开始前失败（HTTP 错误/连接失败）：抛普通 Error，无 partial，调用方走原回退路径；
  * - 流中途失败（断连/服务端 error 事件）：已产出内容时抛 StreamPartialError
  *   （携带 partial），调用方保留部分回复并标注；尚无产出时抛普通 Error。
+ * - 可选 externalSignal（「停止生成」按钮）：abort 后无论是否已产出都抛
+ *   StreamPartialError 且 stopped=true，UI 尾注「已停止生成」而非「连接中断」；
+ *   内部 5 分钟超时与外部 signal 合并，任一触发即中断。
  */
 export async function ollamaChatStream(
 modelName: string,
 history: ChatMessage[],
 context: string | undefined,
 onToken: (delta: string) => void,
+externalSignal?: AbortSignal,
 ): Promise<string> {
 const ctrl = new AbortController();
 const timer = setTimeout(() => ctrl.abort(), 300_000); // 流式整体上限 5 分钟（非流式为 30 秒）
+const link = linkExternalAbort(ctrl, externalSignal);
 let acc = "";
 try {
 const res = await fetch(`${OLLAMA_BASE}/api/chat`, {
@@ -172,11 +177,14 @@ handleEvents(parser.push(decoder.decode(value, { stream: true })));
 }
 handleEvents(parser.end());
 } catch (e) {
+if (link.userStopped()) {
+throw new StreamPartialError(acc, "已停止生成", true);
+}
 if (acc) {
 throw new StreamPartialError(acc, e instanceof Error ? e.message : String(e));
 }
 throw e;
-} finally { clearTimeout(timer);}
+} finally { clearTimeout(timer); link.dispose(); }
 if (!acc.trim()) throw new Error("Ollama 返回为空");
 return acc;
 }

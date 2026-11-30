@@ -520,6 +520,7 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 ## 聊天流式输出（优化项1，已落地）
 
 - Ollama 聊天改流式：`Chat.ollamaChatStream`（`POST /api/chat stream:true`，`src/streaming.ts` 的 `NdjsonParser` 处理跨 chunk 半行）逐 token 回调；非流式 `ollamaChat` 保留作代码回退路径。App 发送流程先插入空占位消息，增量经共用 `streamAssistant` 按 ~50ms 节流刷新；流开始前失败走原有本地回退（标注不变），流中途失败抛 `StreamPartialError` 保留部分回复并标注「（连接中断，已保留部分回复）」。RAG/仅搜索模式行为不变。自查 `npm run stream:check`（NDJSON 部分）。
+- 回复展示（Markdown + 停止生成 + 滚动跟随）：assistant 正文经 `src/markdown.ts` 渲染（marked 解析 → DOMPurify 消毒后注入；链接统一补 `target="_blank" rel="noopener noreferrer"`，与 HitCard 打开来源口径一致；用户消息保持纯文本）。流式半成品容错：marked 按 EOF 自然收尾，另对渲染副本在代码围栏为奇数时临时补闭合（不改原文）。流式中的尾部消息带 CSS 闪烁块光标。停止生成：`ollamaChatStream`/`streamApiChat` 接受可选外部 `AbortSignal`，经 `streaming.linkExternalAbort` 与内部超时合并，任一触发即中断；用户停止抛 `StreamPartialError(stopped=true)`，尾注「（已停止生成）」且已生成部分照常保留落盘；非流式回退路径（ollamaChat/Agent/mock）不提供停止。滚动改为「贴底才跟随」（距底 < 80px 判定）：流式增量仅在贴底时拉底，用户上翻后出现「回到底部」圆钮恢复跟随，发送新消息强制恢复贴底。自查 `npm run md:check`（渲染结构/半成品容错/消毒剥离）。
 
 ## 安装包与自动更新（项4，已落地代码侧）
 

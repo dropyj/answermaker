@@ -7,14 +7,47 @@
 // 文本边界任意，解析器必须自己缓冲未完成的行，绝不能假设一次 read 就是
 // 一行/一个事件。
 
-/** 流已开始输出后中断：携带已生成的部分文本，供 UI 保留并标注。 */
+/**
+ * 流已开始输出后中断：携带已生成的部分文本，供 UI 保留并标注。
+ * stopped=true 表示用户主动点「停止生成」（与超时/断连区分，UI 尾注不同）。
+ */
 export class StreamPartialError extends Error {
   partial: string;
-  constructor(partial: string, message: string) {
+  stopped: boolean;
+  constructor(partial: string, message: string, stopped = false) {
     super(message);
     this.name = "StreamPartialError";
     this.partial = partial;
+    this.stopped = stopped;
   }
+}
+
+/**
+ * 把外部 AbortSignal（如「停止生成」按钮的 controller）并入内部 controller：
+ * 外部 abort 时标记 userStopped 并联动 abort 内部（超时走内部 timer，互不影响）。
+ * 返回 { userStopped, dispose }：userStopped() 区分「用户停止」与「超时/断连」，
+ * 流结束后调 dispose 解绑监听。
+ */
+export function linkExternalAbort(
+  ctrl: AbortController,
+  external?: AbortSignal,
+): { userStopped: () => boolean; dispose: () => void } {
+  let stopped = false;
+  if (!external) return { userStopped: () => stopped, dispose: () => {} };
+  if (external.aborted) {
+    stopped = true;
+    ctrl.abort();
+    return { userStopped: () => stopped, dispose: () => {} };
+  }
+  const onAbort = () => {
+    stopped = true;
+    ctrl.abort();
+  };
+  external.addEventListener("abort", onAbort, { once: true });
+  return {
+    userStopped: () => stopped,
+    dispose: () => external.removeEventListener("abort", onAbort),
+  };
 }
 
 /**
