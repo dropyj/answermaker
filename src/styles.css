@@ -71,6 +71,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .modes { display: flex; gap: 6px; }
 .badge.ok { background: #e6f7ec; color: #1a7f45; }
 .warnbox { background: #fff6e5; border: 1px solid #ffd79a; color: #8a5b00; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.6; }
+.sync-howto { background: #f6f7fb; border: 1px solid #e3e6f0; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.7; color: #3c4356; }
+.sync-howto p { margin: 4px 0; }
+.sync-howto ul { margin: 4px 0; padding-left: 18px; }
+.sync-howto li { margin: 2px 0; }
 .err { color: #b42318; font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
 .bodypre { white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; }
 details { margin-top: 4px; }

@@ -44,9 +44,9 @@ export default function SyncPanel({ data, onMerge }: {
 }) {
   const [settings, setSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const [device, setDevice] = useState(getDevice());
-  const [pass, setPass] = useState("");
-  const [pass2, setPass2] = useState("");
-  const [importPass, setImportPass] = useState("");
+  const [pass, setPass] = useState(""); // 本会话同步口令：导出/推送/导入/拉取/回滚统一用它，只存内存
+  const [newPass, setNewPass] = useState(""); // 设置/修改口令流程：新口令
+  const [curPass, setCurPass] = useState(""); // 设置/修改口令流程：修改时校验的当前口令
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [serverBusy, setServerBusy] = useState("");
@@ -233,14 +233,15 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doSetPassphrase = async () => {
     setError(""); setMsg("");
-    if (pass.length < 6) { setError("同步口令至少 6 位"); return; }
+    if (newPass.length < 6) { setError("新同步口令至少 6 位"); return; }
     if (settings.verifier) {
-      if (!(await checkSyncPassphrase(pass2))) { setError("修改口令需先在第二个输入框输入当前口令，且不正确"); return; }
+      if (!(await checkSyncPassphrase(curPass))) { setError("修改口令需先输入当前口令，且当前口令不正确"); return; }
     }
-    await setSyncPassphrase(pass);
+    await setSyncPassphrase(newPass);
     setSettings(loadSyncSettings());
-    setPass(""); setPass2("");
-    setMsg("同步口令已设置（只保存校验块，口令本身不落盘）。请务必牢记：丢失无法恢复。");
+    setPass(newPass); // 设置成功后顺手填入「本会话同步口令」，省去再输一次（同样只存内存）
+    setNewPass(""); setCurPass("");
+    setMsg("同步口令已设置（只保存校验块，口令本身不落盘），并已填入上方「本会话同步口令」。请务必牢记：丢失无法恢复。");
   };
 
   const buildPayload = async (): Promise<SyncPayload> => ({
@@ -269,8 +270,9 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doExport = async () => {
     setError(""); setMsg("");
-    if (!settings.verifier) { setError("请先设置同步口令"); return; }
-    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（在上方输入框输入当前口令后再导出）"); return; }
+    if (!settings.verifier) { setError("请先在下方「设置同步口令」处设置同步口令"); return; }
+    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再导出"); return; }
+    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对上方「本会话同步口令」）"); return; }
     try {
       const payload = await buildPayload();
       const text = await buildSyncPackage(payload, pass);
@@ -292,9 +294,9 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doImportText = async (text: string) => {
     setError(""); setMsg("");
-    if (!importPass) { setError("请输入导入用的同步口令"); return; }
+    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再导入"); return; }
     try {
-      const payload = await openSyncPackage(text, importPass);
+      const payload = await openSyncPackage(text, pass);
       const summary = await onMerge(payload);
       save({ ...loadSyncSettings(), lastSyncAt: Date.now(), lastSyncFrom: payload.deviceName });
       setSettings(loadSyncSettings());
@@ -401,8 +403,9 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doPush = async () => {
     setError(""); setMsg("");
-    if (!settings.verifier) { setError("请先设置同步口令"); return; }
-    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（在上方输入框输入当前口令后再推送）"); return; }
+    if (!settings.verifier) { setError("请先在下方「设置同步口令」处设置同步口令"); return; }
+    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再推送"); return; }
+    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对上方「本会话同步口令」）"); return; }
     setServerBusy("push");
     try {
       const { result, vaultCount } = await pushCore(pass);
@@ -416,10 +419,10 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doPull = async () => {
     setError(""); setMsg("");
-    if (!importPass) { setError("请输入拉取用的同步口令（下方「导入用同步口令」输入框）"); return; }
+    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再拉取"); return; }
     setServerBusy("pull");
     try {
-      const payload = await pullFromServer(importPass);
+      const payload = await pullFromServer(pass);
       const summary = await onMerge(payload);
       adoptSigRef.current = true; // 合并后的数据签名由采纳 effect 写为新基线
       save({ ...loadSyncSettings(), lastSyncAt: Date.now(), lastSyncFrom: payload.deviceName, lastPullAt: Date.now(), lastPullMsg: `来源「${payload.deviceName}」：${summary}` });
@@ -433,11 +436,11 @@ export default function SyncPanel({ data, onMerge }: {
   /** 版本回滚（项7）：拉取指定旧版走既有 onMerge 合并（合并语义，非硬覆盖）。 */
   const doRollback = async (p: ServerPackageInfo) => {
     setError(""); setMsg("");
-    if (!importPass) { setError("请输入拉取用的同步口令（下方「导入用同步口令」输入框）后再回滚"); return; }
+    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再回滚"); return; }
     if (!window.confirm(`把服务器 v${p.version}（设备「${p.deviceName}」，${new Date(p.updatedAt).toLocaleString()}）拉回并合并到本地？这是合并而非覆盖：本地独有数据会保留。`)) return;
     setServerBusy("rollback");
     try {
-      const payload = await pullVersionFromServer(p.version, importPass);
+      const payload = await pullVersionFromServer(p.version, pass);
       const summary = await onMerge(payload);
       adoptSigRef.current = true;
       save({ ...loadSyncSettings(), lastSyncAt: Date.now(), lastSyncFrom: payload.deviceName, lastPullAt: Date.now(), lastPullMsg: `回滚合并到 v${p.version}：${summary}` });
@@ -458,21 +461,51 @@ export default function SyncPanel({ data, onMerge }: {
   return (
     <div className="card">
       <h3>跨设备同步（零知识加密）</h3>
-      <p className="hint">
-        同步包 .amsync 用独立同步口令加密（PBKDF2 + AES-GCM），同步通道（网盘/Git/服务器）只见密文。
-        <strong>同步口令丢失无法恢复</strong>，任何人（包括服务器）都无法解密。保险库条目仅在已解锁时打包，导入后按本机主密码重新加密落库。
-      </p>
+      <div className="sync-howto">
+        <strong>同步是怎么工作的</strong>
+        <p>
+          本机数据 → 用<strong>同步口令</strong>加密成 .amsync 同步包 → 经所选通道（文件夹 / 网盘 / 服务器）搬运 →
+          另一台设备用<strong>同一个同步口令</strong>解密 → 按 id + 更新时间合并进本机（合并语义，本机独有数据不会被清掉）。
+        </p>
+        <ul>
+          <li>
+            <strong>同步口令</strong>：加密/解密同步包用，<strong>所有设备必须设成同一个</strong>；只保存一个校验块，口令本身不落盘。
+            <strong>丢失无法恢复</strong>——任何人（包括服务器）都解不开同步包。本页所有导出/推送/导入/拉取/回滚都用下方同一个「本会话同步口令」输入框。
+          </li>
+          <li>
+            <strong>服务器账号密码</strong>：只用于登录同步服务器（选服务器通道时），与解密无关；改了账号密码，已同步的包仍用原同步口令解密。
+          </li>
+          <li>
+            <strong>通道区别</strong>：本地文件夹 = 把包写进本机一个文件夹，适合自己用文件管理/Git 搬运；
+            同步盘/Git 文件夹 = 同一机制，把文件夹选在网盘或 Git 仓库目录，靠网盘/Git 把密文包搬到另一台；
+            自托管服务器 = 登录账号后自动上传/下载，服务器按账号隔离、只存密文。
+          </li>
+          <li>保险库条目仅在本机保险库已解锁时才打包进同步包；导入后按本机主密码重新加密落库。</li>
+        </ul>
+      </div>
       {error && <p className="error">{error}</p>}
       {msg && <p className="notice">{msg}</p>}
 
       <div className="form">
         <input placeholder="本机设备名" value={device.name} onChange={(e) => { setDevice({ ...device, name: e.target.value }); setDeviceName(e.target.value); }} />
         <span className="dim">设备 ID：{device.id} · 上次同步：{settings.lastSyncAt ? `${new Date(settings.lastSyncAt).toLocaleString()}（来源 ${settings.lastSyncFrom || "本机"}）` : "尚未同步"}</span>
-        <input type="password" placeholder={settings.verifier ? "同步口令（导出时校验）" : "设置同步口令（至少 6 位）"} value={pass} onChange={(e) => setPass(e.target.value)} />
-        {settings.verifier && <input type="password" placeholder="修改口令时输入当前口令" value={pass2} onChange={(e) => setPass2(e.target.value)} />}
+        <div className="span-all">
+          <label className="dim" htmlFor="sync-session-pass">本会话同步口令（导出 / 推送 / 导入 / 拉取 / 回滚都用它，只存内存，关掉页面即清）</label>
+          <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请先在下方设置"} value={pass} onChange={(e) => setPass(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          {!pass && <div className="dim">未输入时，需要口令的按钮仍可点击，但点了会提示先输入口令。</div>}
+        </div>
       </div>
-      <div className="row">
-        <button onClick={() => void doSetPassphrase()}>{settings.verifier ? "修改同步口令" : "设置同步口令"}</button>
+
+      <div style={{ marginTop: 10 }}>
+        <strong>{settings.verifier ? "修改同步口令" : "设置同步口令"}</strong>
+        <div className="form" style={{ marginTop: 6 }}>
+          {settings.verifier && <input type="password" placeholder="当前口令（修改时先校验）" value={curPass} onChange={(e) => setCurPass(e.target.value)} />}
+          <input type="password" placeholder="新同步口令（至少 6 位，所有设备设成同一个）" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
+        </div>
+        <div className="row">
+          <button onClick={() => void doSetPassphrase()}>{settings.verifier ? "确认修改口令" : "设置同步口令"}</button>
+          <span className="dim">与上方「本会话同步口令」是两回事：这里是把口令<strong>定下来/改掉</strong>（只存校验块）；设置成功后会自动填入上方输入框。</span>
+        </div>
       </div>
 
       <div className="form" style={{ marginTop: 10 }}>
@@ -651,7 +684,7 @@ export default function SyncPanel({ data, onMerge }: {
             <label>
               <input type="checkbox" checked={settings.autoSync} onChange={(e) => save({ ...settings, autoSync: e.target.checked })} /> 自动同步（实验）
             </label>
-            <span className="dim">开启后，在本页输入同步口令且数据有变更时，停顿 15 秒自动静默推送；失败只更新下方状态行，不弹窗。默认关。</span>
+            <span className="dim">开启后，在本页「本会话同步口令」已输入且校验通过、数据有变更时，停顿 15 秒自动静默推送到服务器；失败只更新下方状态行，不弹窗。默认关。</span>
           </div>
           {autoMsg && <p className="dim">{autoMsg}</p>}
           <div className="row">
@@ -667,8 +700,14 @@ export default function SyncPanel({ data, onMerge }: {
             <button disabled={!serverUsable || serverBusy !== ""} onClick={() => void doListPkgs()}>
               {serverBusy === "list" ? "读取中…" : "刷新服务器版本列表"}
             </button>
+            {!pass && <span className="dim">推送 / 拉取 / 回滚需先输入上方「本会话同步口令」</span>}
           </div>
-          {!serverUsable && <p className="hint">先登录服务器账号（或在「高级：手动 Token」里填写设备 Token）后，推送 / 拉取 / 版本列表按钮才可用（连接测试只需端点）。推送用上方同步口令校验，拉取用下方「导入用同步口令」。</p>}
+          <p className="dim" style={{ marginTop: 0 }}>
+            按钮用途：连接测试 = 只检查端点可达与服务身份，不传数据；立即推送到服务器 = 把本机当前数据加密打包上传，成为服务器最新版（旧版保留在下方版本列表里）；
+            从服务器拉取并合并 = 下载服务器最新版、解密后合并进本机（本机独有数据保留）；刷新服务器版本列表 = 查看服务器保留的历史版本（最多 10 版）；
+            版本列表旧版行尾的「回滚到此版本」= 把该历史版本拉下来合并进本机，是合并而非硬恢复。
+          </p>
+          {!serverUsable && <p className="hint">先登录服务器账号（或在「高级：手动 Token」里填写设备 Token）后，推送 / 拉取 / 版本列表按钮才可用（连接测试只需端点）。推送 / 拉取 / 回滚都用上方「本会话同步口令」，与账号密码无关。</p>}
           <p className="dim">
             上次推送：{settings.lastPushAt ? `${new Date(settings.lastPushAt).toLocaleString()}（${settings.lastPushMsg}）` : "尚未推送"}
             <br />
@@ -696,17 +735,27 @@ export default function SyncPanel({ data, onMerge }: {
         </div>
       )}
 
+      {settings.channel === "server" && (
+        <p className="hint">
+          服务器通道下，上方「本地同步文件夹」不参与自动同步；下方按钮仍可手动使用——「立即导出同步包」会把同步包下载成文件（不写入文件夹），
+          「选择 .amsync 文件导入」可把手动拿到的包合并进本机。如需固定导出到某个文件夹，请切换到本地文件夹 / 同步盘通道再设置路径。
+        </p>
+      )}
       <div className="row">
         <button onClick={() => void doExport()}>立即导出同步包</button>
         {isTauri() && settings.channel !== "server" && <button onClick={() => void doImportFromFolder()}>从文件夹导入并合并</button>}
-        <input type="password" placeholder="导入用同步口令" value={importPass} onChange={(e) => setImportPass(e.target.value)} style={{ maxWidth: 220 }} />
         <button onClick={() => fileRef.current?.click()}>选择 .amsync 文件导入</button>
         <input ref={fileRef} type="file" accept=".amsync" style={{ display: "none" }} onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = "";
           if (f) void f.text().then(doImportText);
         }} />
+        {!pass && <span className="dim">需先输入上方「本会话同步口令」</span>}
       </div>
+      <p className="dim" style={{ marginTop: 0 }}>
+        按钮用途：立即导出同步包 = 把本机当前数据用同步口令加密打包成 .amsync 文件（文件夹/同步盘通道写入上方同步文件夹，其余情况下载成文件），手动搬运 / 放网盘时用；
+        从文件夹导入并合并 = 读取同步文件夹里的同步包、解密后合并进本机；选择 .amsync 文件导入 = 手动选一个同步包文件解密合并。两种导入都是合并语义，本机独有数据不会被覆盖清除。
+      </p>
       {!isUnlocked() && <p className="hint">当前保险库未解锁：导出将不包含保险库条目；导入含保险库条目的同步包时，保险库部分会被跳过并提示。</p>}
     </div>
   );
