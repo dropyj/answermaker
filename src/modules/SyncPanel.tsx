@@ -717,19 +717,25 @@ export default function SyncPanel({ data, onMerge }: {
             serverPkgs.length === 0
               ? <p className="dim">服务器上暂无同步包。</p>
               : (
-                <ul className="dim" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                <div className="pkg-list">
                   {serverPkgs.map((p, i) => (
-                    <li key={p.version}>
-                      v{p.version} · 设备「{p.deviceName}」 · {new Date(p.updatedAt).toLocaleString()} · {p.size} 字节
+                    <div key={p.version} className={`pkg-row${i === 0 ? " latest" : ""}`}>
+                      <div className="pkg-info">
+                        <div className="pkg-line">
+                          <span className="pkg-ver">v{p.version}</span>
+                          {i === 0 && <span className="badge ok">最新</span>}
+                          <span className="pkg-device">设备「{p.deviceName}」</span>
+                        </div>
+                        <div className="pkg-sub">{new Date(p.updatedAt).toLocaleString()} · {formatBytes(p.size)}</div>
+                      </div>
                       {i > 0 && (
-                        <button disabled={serverBusy !== ""} onClick={() => void doRollback(p)} style={{ marginLeft: 8 }}>
+                        <button className="pkg-action" disabled={serverBusy !== ""} onClick={() => void doRollback(p)}>
                           {serverBusy === "rollback" ? "回滚中…" : "回滚到此版本"}
                         </button>
                       )}
-                      {i === 0 && <span className="badge ok">最新</span>}
-                    </li>
+                    </div>
                   ))}
-                </ul>
+                </div>
               )
           )}
         </div>

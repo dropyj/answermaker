@@ -36,6 +36,19 @@ body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #f
 .collapsible-arrow { margin-left: auto; flex-shrink: 0; width: 0; height: 0; border-left: 6px solid #8a93a8; border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; transition: transform .18s ease; }
 .collapsible-arrow.open { transform: rotate(90deg); }
 .collapsible-body:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
+.pkg-list { display: flex; flex-direction: column; border: 1px solid #e3e6f0; border-radius: 10px; overflow: hidden; background: #fff; margin-top: 6px; }
+.pkg-row { display: flex; align-items: center; gap: 12px; padding: 9px 12px; transition: background .15s ease; }
+.pkg-row + .pkg-row { border-top: 1px solid #eef0f7; }
+.pkg-row.latest { background: var(--accent-softer); }
+.pkg-row:hover { background: #fafaff; }
+.pkg-row.latest:hover { background: var(--accent-soft); }
+.pkg-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pkg-line { display: flex; align-items: center; gap: 8px; }
+.pkg-ver { font-weight: 700; font-size: 14px; }
+.pkg-line .badge { margin-left: 0; }
+.pkg-device { color: #5b6578; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pkg-sub { color: #8a93a8; font-size: 12.5px; }
+.pkg-action { flex-shrink: 0; align-self: center; padding: 5px 12px; font-size: 12.5px; border-radius: 7px; }
 .badge { background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 1px 8px; font-size: 12px; margin-left: 6px; }
 .badge.warn { background: #fff3e0; color: #b26a00; }
 .badge.bad { background: #fdecea; color: #b3261e; }
