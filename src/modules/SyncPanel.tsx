@@ -65,6 +65,15 @@ export default function SyncPanel({ data, onMerge }: {
   };
   const [newPass, setNewPass] = useState(""); // 设置/修改口令流程：新口令
   const [curPass, setCurPass] = useState(""); // 设置/修改口令流程：修改时校验的当前口令
+  const [newPass2, setNewPass2] = useState(""); // 设置/修改口令弹窗：确认新口令
+  const [passModal, setPassModal] = useState(false); // 设置/修改口令弹窗开关（标题旁按钮打开，不常驻显示）
+
+  useEffect(() => {
+    if (!passModal) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPassModal(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [passModal]);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [serverBusy, setServerBusy] = useState("");
@@ -277,7 +286,7 @@ export default function SyncPanel({ data, onMerge }: {
   /** 显式验证本会话口令：通过则单例标记已验证（并按记住开关落盘），不通过给明确报错。 */
   const doVerifyPass = async () => {
     setError(""); setMsg("");
-    if (!settings.verifier) { setError("尚未设置同步口令，请先在 ①「同步口令」卡下方「设置同步口令」处设置"); return; }
+    if (!settings.verifier) { setError("尚未设置同步口令，请先点 ①「同步口令」标题旁的「设置口令」"); return; }
     if (!pass) { setError("请先输入同步口令再点「验证口令」"); return; }
     if (await checkSyncPassphrase(pass)) {
       notePassVerified(pass);
@@ -303,13 +312,14 @@ export default function SyncPanel({ data, onMerge }: {
   const doSetPassphrase = async () => {
     setError(""); setMsg("");
     if (newPass.length < 6) { setError("新同步口令至少 6 位"); return; }
+    if (newPass !== newPass2) { setError("两次输入的新口令不一致"); return; }
     if (settings.verifier) {
       if (!(await checkSyncPassphrase(curPass))) { setError("修改口令需先输入当前口令，且当前口令不正确"); return; }
     }
     await setSyncPassphrase(newPass);
     setSettings(loadSyncSettings());
     notePassVerified(newPass); // 设置成功后顺手填入会话单例并标记已验证，省去再输一次（单例只存内存；开了记住口令才会落盘）
-    setNewPass(""); setCurPass("");
+    setNewPass(""); setCurPass(""); setNewPass2(""); setPassModal(false);
     setMsg("同步口令已设置（只保存校验块），并已填入「本会话同步口令」且标记为已验证。请务必牢记：丢失无法恢复。");
   };
 
@@ -583,11 +593,11 @@ export default function SyncPanel({ data, onMerge }: {
 
       <div className="sync-grid">
         <section className="card sync-step">
-          <div className="sync-step-head"><span className="step-no">1</span><strong>同步口令</strong>{passStatusBadge}</div>
+          <div className="sync-step-head"><span className="step-no">1</span><strong>同步口令</strong>{passStatusBadge}<button className="step-head-btn" onClick={() => { setError(""); setPassModal(true); }}>{settings.verifier ? "修改口令" : "设置口令"}</button></div>
           <p className="dim" style={{ margin: 0 }}>加密 / 解密同步包用，所有设备必须设成同一个；与 ② 里登录服务器用的「账号密码」是两回事。</p>
           <label className="dim" htmlFor="sync-session-pass">本会话同步口令（③④ 的操作都用它）</label>
           <div className="row" style={{ margin: 0 }}>
-            <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请先在本卡下方设置"} value={pass} onChange={(e) => setPass(e.target.value)} onBlur={verifyPassSilently} style={{ flex: 1, minWidth: 160 }} />
+            <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请点标题旁「设置口令」"} value={pass} onChange={(e) => setPass(e.target.value)} onBlur={verifyPassSilently} style={{ flex: 1, minWidth: 160 }} />
             <button disabled={!pass || passVerified} onClick={() => void doVerifyPass()}>{passVerified ? "已验证" : "验证口令"}</button>
           </div>
           <div className="dim">口令保存在本会话内：切换到别的页面再回来不会清，关掉应用才清。输入后失焦会自动静默验证一次，也可点「验证口令」。</div>
@@ -596,15 +606,26 @@ export default function SyncPanel({ data, onMerge }: {
             <input type="checkbox" checked={settings.rememberPass} onChange={(e) => toggleRememberPass(e.target.checked)} /> 记住口令（本机）
           </label>
           <div className="dim">开启后每台设备只需输入一次：口令跟随当前登录态保存在本机，下次打开自动载入并校验，退出登录自动清除。注意：记住后口令保存在本机（localStorage），能打开本机应用数据的人即可解密你的同步包，安全性低于每次输入；退出登录会自动清除。</div>
-          <div className="sync-subbox">
-            <strong>{settings.verifier ? "修改同步口令" : "设置同步口令"}</strong>
-            {settings.verifier && <input type="password" placeholder="当前口令（修改时先校验）" value={curPass} onChange={(e) => setCurPass(e.target.value)} />}
-            <input type="password" placeholder="新同步口令（至少 6 位，所有设备设成同一个）" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
-            <div className="row" style={{ margin: 0 }}>
-              <button onClick={() => void doSetPassphrase()}>{settings.verifier ? "确认修改口令" : "设置同步口令"}</button>
-              <span className="dim">这里是把口令<strong>定下来/改掉</strong>（只存校验块），与上方会话口令输入是两回事；设置成功后会自动填入上方并标记已验证。</span>
+          {passModal && (
+            <div className="modal-overlay" onClick={() => setPassModal(false)}>
+              <div className="modal-card" role="dialog" aria-modal="true" aria-label={settings.verifier ? "修改同步口令" : "设置同步口令"} onClick={(e) => e.stopPropagation()}>
+                <div className="modal-head">
+                  <strong>{settings.verifier ? "修改同步口令" : "设置同步口令"}</strong>
+                  <button className="modal-close" onClick={() => setPassModal(false)} aria-label="关闭">×</button>
+                </div>
+                <p className="dim" style={{ margin: 0 }}>把同步口令<strong>定下来 / 改掉</strong>（只存校验块，口令本身默认不落盘），与上方「本会话同步口令」输入是两回事。所有设备必须设成同一个，<strong>丢失无法恢复</strong>。</p>
+                {error && <div className="modal-error">{error}</div>}
+                {settings.verifier && <input type="password" placeholder="当前口令（先校验）" value={curPass} onChange={(e) => setCurPass(e.target.value)} autoFocus />}
+                <input type="password" placeholder="新同步口令（至少 6 位）" value={newPass} onChange={(e) => setNewPass(e.target.value)} autoFocus={!settings.verifier} />
+                <input type="password" placeholder="再次输入新同步口令" value={newPass2} onChange={(e) => setNewPass2(e.target.value)} />
+                <div className="row" style={{ margin: 0 }}>
+                  <button onClick={() => void doSetPassphrase()}>{settings.verifier ? "确认修改" : "确认设置"}</button>
+                  <button onClick={() => setPassModal(false)}>取消</button>
+                </div>
+                <div className="dim">设置成功后会自动填入上方「本会话同步口令」并标记为已验证，不用再输一次。</div>
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
         <section className="card sync-step">
