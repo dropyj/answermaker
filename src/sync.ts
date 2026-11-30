@@ -17,7 +17,9 @@ import { uid } from "./types";
  *                https://heytiger.cn/amsync（HTTPS）自动预填、可改自建端点；主路径为账号登录
  *                （邮箱+密码 → 会话 Token，服务器按账号隔离存储），手动设备 Token 为高级兼容项。
  *                服务器只存密文包与版本元信息，仍是零知识。
- * 口令丢失无法恢复：口令不落盘，只存一个校验块用于本地验证输对没有。
+ * 口令丢失无法恢复：默认口令不落盘，只存一个校验块用于本地验证输对没有；
+ * 用户主动开启「记住口令」（SyncSettings.rememberPass）时口令才存本机 localStorage，
+ * 跟随登录态、退出登录自动清除，见 syncSession.ts 的安全口径说明。
  */
 
 export type SyncChannel = "folder" | "sync-drive" | "server";
@@ -40,6 +42,7 @@ export interface SyncSettings {
   lastPushMsg: string; // 服务器通道：上次推送结果（版本/大小）
   lastPullAt: number; // 服务器通道：上次拉取时间
   lastPullMsg: string; // 服务器通道：上次拉取结果（来源设备/合并摘要）
+  rememberPass: boolean; // 记住同步口令（默认关）：开启后口令存本机 localStorage am_sync_pass（带账号标识），跟随登录态自动载入；退出登录自动清除。安全性低于每次输入，见 syncSession.ts
   autoSync: boolean; // 服务器通道：自动同步开关（项6，默认关；开启且本会话已输入同步口令时，数据变更后防抖静默推送）
   lastSyncSig: string; // 服务器通道：上次成功同步（推送/拉取合并后）时的数据签名，用于冲突检测
 }
@@ -91,7 +94,7 @@ export function setDeviceName(name: string) {
 }
 
 export function loadSyncSettings(): SyncSettings {
-  const def: SyncSettings = { channel: "folder", folderPath: "", serverEndpoint: DEFAULT_SYNC_ENDPOINT, serverToken: "", accountEmail: "", sessionToken: "", sessionExpiresAt: 0, verifier: null, lastSyncAt: 0, lastSyncFrom: "", lastPushAt: 0, lastPushMsg: "", lastPullAt: 0, lastPullMsg: "", autoSync: false, lastSyncSig: "" };
+  const def: SyncSettings = { channel: "folder", folderPath: "", serverEndpoint: DEFAULT_SYNC_ENDPOINT, serverToken: "", accountEmail: "", sessionToken: "", sessionExpiresAt: 0, verifier: null, lastSyncAt: 0, lastSyncFrom: "", lastPushAt: 0, lastPushMsg: "", lastPullAt: 0, lastPullMsg: "", rememberPass: false, autoSync: false, lastSyncSig: "" };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const s = raw ? { ...def, ...(JSON.parse(raw) as Partial<SyncSettings>) } : def;

@@ -10,6 +10,11 @@ import {
   saveSyncSettings, setDeviceName, setSyncPassphrase, suggestedSyncFolder, SYNC_FILENAME, syncPackagePath, SyncServerError,
   type InviteInfo, type ServerPackageInfo, type ServerSessionInfo, type SyncChannel, type SyncPayload, type SyncSettings,
 } from "../sync";
+import {
+  clearRememberedPass, clearSyncSession, getSyncSession, loadRememberedPass, markSyncSessionVerified,
+  saveRememberedPass, setSyncSession, setSyncSessionPassphrase, subscribeSyncSession, syncAccountId,
+  type SyncSessionState,
+} from "../syncSession";
 
 /** Rust file_info 命令的返回（路径不存在时 exists=false，不抛错）。 */
 interface FileInfoResult { exists: boolean; isDir: boolean; sizeBytes: number | null; modifiedAt: number | null }
@@ -44,7 +49,20 @@ export default function SyncPanel({ data, onMerge }: {
 }) {
   const [settings, setSettings] = useState<SyncSettings>(() => loadSyncSettings());
   const [device, setDevice] = useState(getDevice());
-  const [pass, setPass] = useState(""); // 本会话同步口令：导出/推送/导入/拉取/回滚统一用它，只存内存
+  // 本会话同步口令：放在模块级单例（syncSession.ts）里，切到别的页面再回来不丢；
+  // 组件 state 只是单例的镜像，pass/passVerified 仍是全面板统一的口令来源。
+  const [session, setSession] = useState<SyncSessionState>(() => getSyncSession());
+  useEffect(() => subscribeSyncSession(() => setSession(getSyncSession())), []);
+  const pass = session.passphrase;
+  const passVerified = session.verified;
+  const setPass = (v: string) => setSyncSessionPassphrase(v);
+
+  /** 口令验证通过后的统一收尾：单例标记已验证；开了「记住口令」时按当前账号标识落盘。 */
+  const notePassVerified = (p: string) => {
+    setSyncSession(p, true);
+    const s = loadSyncSettings();
+    if (s.rememberPass) saveRememberedPass(syncAccountId(s), p);
+  };
   const [newPass, setNewPass] = useState(""); // 设置/修改口令流程：新口令
   const [curPass, setCurPass] = useState(""); // 设置/修改口令流程：修改时校验的当前口令
   const [msg, setMsg] = useState("");
@@ -107,6 +125,30 @@ export default function SyncPanel({ data, onMerge }: {
   // 推送/拉取/版本列表可用条件：已登录，或填了高级兼容的手动设备 Token
   const serverUsable = loggedIn || settings.serverToken.trim() !== "";
 
+  // 「记住口令」自动载入：开启记住 + 存储的账号标识与当前登录态一致时，
+  // 挂载/登录后把记住的口令载入单例并静默校验；校验失败说明口令多半已变更，清掉存储并提示。
+  const rememberTriedRef = useRef("");
+  useEffect(() => {
+    if (!settings.rememberPass) return;
+    const acct = syncAccountId(settings);
+    if (rememberTriedRef.current === acct) return;
+    rememberTriedRef.current = acct;
+    if (getSyncSession().passphrase) return; // 本会话已有口令则不覆盖
+    const stored = loadRememberedPass(acct);
+    if (!stored) return;
+    setSyncSession(stored, false);
+    void checkSyncPassphrase(stored).then((ok) => {
+      if (ok) {
+        markSyncSessionVerified();
+      } else {
+        clearRememberedPass();
+        clearSyncSession();
+        setMsg("记住的同步口令校验失败（口令可能已变更），已清除记住的口令，请重新输入并验证。");
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.rememberPass, settings.accountEmail, settings.sessionToken, settings.serverToken]);
+
   // 自动同步 + 冲突提示（项6）
   const [autoMsg, setAutoMsg] = useState("");
   const [remoteNotice, setRemoteNotice] = useState<null | { kind: "pull" | "conflict"; version: number; updatedAt: string; deviceName: string; localChangeAt: number }>(null);
@@ -116,7 +158,6 @@ export default function SyncPanel({ data, onMerge }: {
   const adoptSigRef = useRef(false); // 拉取合并后，把合并结果的签名采纳为已同步基线
   const pushCoreRef = useRef<(p: string) => Promise<{ result: string; vaultCount: number | null }>>(async () => { throw new Error("推送核心未就绪"); });
   const conflictCheckedRef = useRef(false);
-  const passCheckedRef = useRef<{ pass: string; ok: boolean } | null>(null);
   const [localChangeAt, setLocalChangeAt] = useState(0);
 
   // 本地变更时间记录（签名偏离上次同步基线时）
@@ -156,6 +197,7 @@ export default function SyncPanel({ data, onMerge }: {
   }, [settings.channel, serverUsable]);
 
   // 自动同步：开启 + 已登录 + 本会话口令已验证 + 签名变化 → 防抖 15 秒静默推送
+  // 口令读 syncSession 单例；单例尚未验证时先静默校验一次（与改造前口径一致），通过后标记已验证再推。
   useEffect(() => {
     if (!settings.autoSync || settings.channel !== "server" || !serverUsable || !settings.verifier || !pass) return;
     if (sig === loadSyncSettings().lastSyncSig) return;
@@ -163,10 +205,11 @@ export default function SyncPanel({ data, onMerge }: {
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          if (passCheckedRef.current?.pass !== pass) {
-            passCheckedRef.current = { pass, ok: await checkSyncPassphrase(pass) };
+          if (!getSyncSession().verified) {
+            if (!(await checkSyncPassphrase(pass))) return;
+            if (cancelled) return;
+            notePassVerified(pass);
           }
-          if (!passCheckedRef.current.ok || cancelled) return;
           const { result } = await pushCoreRef.current(pass);
           if (cancelled) return;
           const now = new Date();
@@ -231,6 +274,32 @@ export default function SyncPanel({ data, onMerge }: {
     catch (e) { setError(`打开文件夹失败：${e instanceof Error ? e.message : String(e)}`); }
   };
 
+  /** 显式验证本会话口令：通过则单例标记已验证（并按记住开关落盘），不通过给明确报错。 */
+  const doVerifyPass = async () => {
+    setError(""); setMsg("");
+    if (!settings.verifier) { setError("尚未设置同步口令，请先在下方「设置同步口令」处设置"); return; }
+    if (!pass) { setError("请先输入同步口令再点「验证口令」"); return; }
+    if (await checkSyncPassphrase(pass)) {
+      notePassVerified(pass);
+      setMsg("同步口令验证通过：本会话内导出 / 推送 / 导入 / 拉取 / 回滚可直接使用，切换到别的页面再回来也不会清。");
+    } else {
+      setError("同步口令不正确，请核对后重试");
+    }
+  };
+
+  /** 输入框失焦时静默验一次：对了就点亮「已验证」；错了不打扰（等用户点「验证口令」看明确报错）。 */
+  const verifyPassSilently = () => {
+    if (!pass || passVerified || !settings.verifier) return;
+    void checkSyncPassphrase(pass).then((ok) => { if (ok) notePassVerified(pass); });
+  };
+
+  /** 「记住口令」开关：关掉立即清除已存口令；打开时若当前口令已验证则顺手存下。 */
+  const toggleRememberPass = (on: boolean) => {
+    save({ ...settings, rememberPass: on });
+    if (!on) { clearRememberedPass(); return; }
+    if (passVerified && pass) saveRememberedPass(syncAccountId(loadSyncSettings()), pass);
+  };
+
   const doSetPassphrase = async () => {
     setError(""); setMsg("");
     if (newPass.length < 6) { setError("新同步口令至少 6 位"); return; }
@@ -239,9 +308,9 @@ export default function SyncPanel({ data, onMerge }: {
     }
     await setSyncPassphrase(newPass);
     setSettings(loadSyncSettings());
-    setPass(newPass); // 设置成功后顺手填入「本会话同步口令」，省去再输一次（同样只存内存）
+    notePassVerified(newPass); // 设置成功后顺手填入会话单例并标记已验证，省去再输一次（单例只存内存；开了记住口令才会落盘）
     setNewPass(""); setCurPass("");
-    setMsg("同步口令已设置（只保存校验块，口令本身不落盘），并已填入上方「本会话同步口令」。请务必牢记：丢失无法恢复。");
+    setMsg("同步口令已设置（只保存校验块），并已填入「本会话同步口令」且标记为已验证。请务必牢记：丢失无法恢复。");
   };
 
   const buildPayload = async (): Promise<SyncPayload> => ({
@@ -273,6 +342,7 @@ export default function SyncPanel({ data, onMerge }: {
     if (!settings.verifier) { setError("请先在下方「设置同步口令」处设置同步口令"); return; }
     if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再导出"); return; }
     if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对上方「本会话同步口令」）"); return; }
+    notePassVerified(pass);
     try {
       const payload = await buildPayload();
       const text = await buildSyncPackage(payload, pass);
@@ -297,6 +367,7 @@ export default function SyncPanel({ data, onMerge }: {
     if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再导入"); return; }
     try {
       const payload = await openSyncPackage(text, pass);
+      notePassVerified(pass); // 能解开同步包即证明口令正确，顺手点亮已验证
       const summary = await onMerge(payload);
       save({ ...loadSyncSettings(), lastSyncAt: Date.now(), lastSyncFrom: payload.deviceName });
       setSettings(loadSyncSettings());
@@ -357,9 +428,12 @@ export default function SyncPanel({ data, onMerge }: {
     setError(""); setMsg(""); setAuthBusy(true);
     try {
       await logout();
+      clearSyncSession(); // 退出登录跟随清除：会话口令单例 + 记住的口令一并清掉
+      clearRememberedPass();
+      rememberTriedRef.current = "";
       setSettings(loadSyncSettings());
       setServerPkgs(null);
-      setMsg("已退出登录（本地会话已清除）。手动设备 Token 若已填写仍可作为高级兼容方式使用。");
+      setMsg("已退出登录（本地会话已清除，记住的同步口令也已清除）。手动设备 Token 若已填写仍可作为高级兼容方式使用。");
     } finally { setAuthBusy(false); }
   };
 
@@ -406,6 +480,7 @@ export default function SyncPanel({ data, onMerge }: {
     if (!settings.verifier) { setError("请先在下方「设置同步口令」处设置同步口令"); return; }
     if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再推送"); return; }
     if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对上方「本会话同步口令」）"); return; }
+    notePassVerified(pass);
     setServerBusy("push");
     try {
       const { result, vaultCount } = await pushCore(pass);
@@ -423,6 +498,7 @@ export default function SyncPanel({ data, onMerge }: {
     setServerBusy("pull");
     try {
       const payload = await pullFromServer(pass);
+      notePassVerified(pass);
       const summary = await onMerge(payload);
       adoptSigRef.current = true; // 合并后的数据签名由采纳 effect 写为新基线
       save({ ...loadSyncSettings(), lastSyncAt: Date.now(), lastSyncFrom: payload.deviceName, lastPullAt: Date.now(), lastPullMsg: `来源「${payload.deviceName}」：${summary}` });
@@ -441,6 +517,7 @@ export default function SyncPanel({ data, onMerge }: {
     setServerBusy("rollback");
     try {
       const payload = await pullVersionFromServer(p.version, pass);
+      notePassVerified(pass);
       const summary = await onMerge(payload);
       adoptSigRef.current = true;
       save({ ...loadSyncSettings(), lastSyncAt: Date.now(), lastSyncFrom: payload.deviceName, lastPullAt: Date.now(), lastPullMsg: `回滚合并到 v${p.version}：${summary}` });
@@ -469,7 +546,7 @@ export default function SyncPanel({ data, onMerge }: {
         </p>
         <ul>
           <li>
-            <strong>同步口令</strong>：加密/解密同步包用，<strong>所有设备必须设成同一个</strong>；只保存一个校验块，口令本身不落盘。
+            <strong>同步口令</strong>：加密/解密同步包用，<strong>所有设备必须设成同一个</strong>；默认只保存一个校验块，口令本身不落盘（主动开启「记住口令」时除外，见口令区说明）。
             <strong>丢失无法恢复</strong>——任何人（包括服务器）都解不开同步包。本页所有导出/推送/导入/拉取/回滚都用下方同一个「本会话同步口令」输入框。
           </li>
           <li>
@@ -490,9 +567,24 @@ export default function SyncPanel({ data, onMerge }: {
         <input placeholder="本机设备名" value={device.name} onChange={(e) => { setDevice({ ...device, name: e.target.value }); setDeviceName(e.target.value); }} />
         <span className="dim">设备 ID：{device.id} · 上次同步：{settings.lastSyncAt ? `${new Date(settings.lastSyncAt).toLocaleString()}（来源 ${settings.lastSyncFrom || "本机"}）` : "尚未同步"}</span>
         <div className="span-all">
-          <label className="dim" htmlFor="sync-session-pass">本会话同步口令（导出 / 推送 / 导入 / 拉取 / 回滚都用它，只存内存，关掉页面即清）</label>
-          <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请先在下方设置"} value={pass} onChange={(e) => setPass(e.target.value)} style={{ width: "100%", boxSizing: "border-box", marginTop: 4 }} />
+          <label className="dim" htmlFor="sync-session-pass">
+            本会话同步口令（导出 / 推送 / 导入 / 拉取 / 回滚都用它）
+            {!settings.verifier
+              ? <span className="badge warn">尚未设置口令</span>
+              : passVerified
+                ? <span className="badge ok">已验证</span>
+                : <span className="badge warn">已设置 · 未验证</span>}
+          </label>
+          <div className="row" style={{ margin: "4px 0" }}>
+            <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请先在下方设置"} value={pass} onChange={(e) => setPass(e.target.value)} onBlur={verifyPassSilently} style={{ flex: 1, minWidth: 200 }} />
+            <button disabled={!pass || passVerified} onClick={() => void doVerifyPass()}>{passVerified ? "已验证" : "验证口令"}</button>
+          </div>
+          <div className="dim">口令保存在本会话内：切换到别的页面再回来不会清，关掉应用才清。输入后失焦会自动静默验证一次，也可点「验证口令」。</div>
           {!pass && <div className="dim">未输入时，需要口令的按钮仍可点击，但点了会提示先输入口令。</div>}
+          <label className="dim" style={{ display: "block", marginTop: 6 }}>
+            <input type="checkbox" checked={settings.rememberPass} onChange={(e) => toggleRememberPass(e.target.checked)} /> 记住口令（本机）
+          </label>
+          <div className="dim">开启后每台设备只需输入一次：口令跟随当前登录态保存在本机，下次打开自动载入并校验，退出登录自动清除。注意：记住后口令保存在本机（localStorage），能打开本机应用数据的人即可解密你的同步包，安全性低于每次输入；退出登录会自动清除。</div>
         </div>
       </div>
 
