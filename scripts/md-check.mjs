@@ -6,6 +6,10 @@
 //   - 消毒硬要求：<script>、onerror、javascript: 链接必须被 DOMPurify 剥离。
 // DOMPurify 需要 DOM 环境：先用 jsdom 建 window 并挂到 globalThis，再加载打包
 // 产物（DOMPurify 在模块初始化时绑定 window，顺序不能反）。
+// 后半段打包真实的 src/modules/MessageRefs.tsx 自查参考收纳的纯函数：
+// refsDefaultOpen（默认展开规则）与 topOptions / defaultTopN（片段 Top-N 档位
+// 裁剪与默认截断数）。该模块传递依赖 @xenova/transformers（onnxruntime .node
+// 无法打包），与 feedback:check 同口径标记 external——纯函数不触碰它。
 // 用法：npm run md:check
 
 import { build } from "esbuild";
@@ -26,7 +30,7 @@ function check(name, ok, detail = "") {
 }
 
 try {
-  const dom = new JSDOM("");
+  const dom = new JSDOM("", { url: "http://localhost/" });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
 
@@ -85,6 +89,46 @@ try {
 
   const lt = renderMarkdown("比较：a < b 且 c > d");
   check("纯文本尖括号不抛错且转义", lt.includes("a &lt; b") || lt.includes("a < b") === false);
+
+  // ---- 参考收纳纯函数（MessageRefs） ----
+  const refsBundlePath = join(tmp, "refs-bundle.mjs");
+  await build({
+    stdin: {
+      contents: 'export { refsDefaultOpen, topOptions, defaultTopN } from "./modules/MessageRefs.tsx";',
+      resolveDir: join(root, "src"),
+      loader: "ts",
+      sourcefile: "md-check-refs-entry.ts",
+    },
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    outfile: refsBundlePath,
+    logLevel: "silent",
+    external: ["@xenova/transformers"],
+  });
+  const { refsDefaultOpen, topOptions, defaultTopN } = await import(pathToFileURL(refsBundlePath).href);
+
+  check("refsDefaultOpen：search 有命中默认展开", refsDefaultOpen("search", 3) === true);
+  check("refsDefaultOpen：chat 默认收起", refsDefaultOpen("chat", 3) === false);
+  check("refsDefaultOpen：rag 默认收起", refsDefaultOpen("rag", 5) === false);
+  check("refsDefaultOpen：总数 0 不展开（不渲染）", refsDefaultOpen("search", 0) === false);
+  check("refsDefaultOpen：kind 缺省按非 search 收起", refsDefaultOpen(undefined, 2) === false);
+
+  const values = (t) => topOptions(t).map((o) => o.value);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check("topOptions(0) 无下拉", same(values(0), []));
+  check("topOptions(1) 无下拉", same(values(1), []));
+  check("topOptions(2) = [Top1, 全部]", same(values(2), [1, 2]));
+  check("topOptions(4) = [Top1, Top3, 全部]", same(values(4), [1, 3, 4]));
+  check("topOptions(6) = [Top1, Top3, Top5, 全部]", same(values(6), [1, 3, 5, 6]));
+  check("topOptions(12) = [Top1, Top3, Top5, 全部]", same(values(12), [1, 3, 5, 12]));
+  check("topOptions 标签：末项恒为「全部」、其余为 Top N",
+    topOptions(6).every((o, i, arr) => (i === arr.length - 1 ? o.label === "全部" : o.label === `Top ${o.value}`)));
+
+  check("defaultTopN(0) = 0", defaultTopN(0) === 0);
+  check("defaultTopN(1) = 1", defaultTopN(1) === 1);
+  check("defaultTopN(12) = 1（默认只展示第 1 条）",
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].slice(0, defaultTopN(12)).length === 1);
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${failed.length === 0 ? "PASS" : "FAIL"} ${results.length - failed.length}/${results.length}`);

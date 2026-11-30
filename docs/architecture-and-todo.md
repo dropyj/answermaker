@@ -521,6 +521,7 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 
 - Ollama 聊天改流式：`Chat.ollamaChatStream`（`POST /api/chat stream:true`，`src/streaming.ts` 的 `NdjsonParser` 处理跨 chunk 半行）逐 token 回调；非流式 `ollamaChat` 保留作代码回退路径。App 发送流程先插入空占位消息，增量经共用 `streamAssistant` 按 ~50ms 节流刷新；流开始前失败走原有本地回退（标注不变），流中途失败抛 `StreamPartialError` 保留部分回复并标注「（连接中断，已保留部分回复）」。RAG/仅搜索模式行为不变。自查 `npm run stream:check`（NDJSON 部分）。
 - 回复展示（Markdown + 停止生成 + 滚动跟随）：assistant 正文经 `src/markdown.ts` 渲染（marked 解析 → DOMPurify 消毒后注入；链接统一补 `target="_blank" rel="noopener noreferrer"`，与 HitCard 打开来源口径一致；用户消息保持纯文本）。流式半成品容错：marked 按 EOF 自然收尾，另对渲染副本在代码围栏为奇数时临时补闭合（不改原文）。流式中的尾部消息带 CSS 闪烁块光标。停止生成：`ollamaChatStream`/`streamApiChat` 接受可选外部 `AbortSignal`，经 `streaming.linkExternalAbort` 与内部超时合并，任一触发即中断；用户停止抛 `StreamPartialError(stopped=true)`，尾注「（已停止生成）」且已生成部分照常保留落盘；非流式回退路径（ollamaChat/Agent/mock）不提供停止。滚动改为「贴底才跟随」（距底 < 80px 判定）：流式增量仅在贴底时拉底，用户上翻后出现「回到底部」圆钮恢复跟随，发送新消息强制恢复贴底。自查 `npm run md:check`（渲染结构/半成品容错/消毒剥离）。
+- 参考来源收纳（`src/modules/MessageRefs.tsx`，HitCard 及高亮辅助自 App.tsx 迁入、交互未改）：每条 assistant 消息的文档片段/文件/保险库/系统四类命中与来源文档名合并为可折叠的「参考来源」区，标题行带分类计数摘要（按总数计）；默认展开规则 `refsDefaultOpen`：`kind==="search"` 默认展开（命中即答案本体），其余默认收起，总数为 0 不渲染；展开状态按消息独立、组件内保存，历史恢复后按同一规则取默认。展开区按系统/文件/保险库/文档片段分组渲染原卡片，来源 badges 置于展开区顶部；createdItems 与保险库锁定提示不收纳、保持原位置。文档片段组带 Top-N 收束：组标题行右侧下拉（Top 1 / Top 3 / Top 5 / 全部，`topOptions` 按总数裁剪——只保留小于总数的档位并恒加「全部」，总数 ≤ 1 不显示），默认 Top 1（hits 已按综合分排序、按原顺序截断），按消息独立不落盘、历史恢复回默认；组标题区分「共 N 条 · 展示 M 条」（M<N 时）。其余三组整组展示。自查并入 `npm run md:check`（refsDefaultOpen / topOptions / defaultTopN 断言）。
 
 ## 安装包与自动更新（项4，已落地代码侧）
 

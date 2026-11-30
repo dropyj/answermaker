@@ -24,9 +24,10 @@ import { MODELS, MODES, mockReply, ollamaChatStream, ragFallbackReply, retrieveA
 import { StreamPartialError } from "./streaming";
 import { resolveApiKey, streamApiChat, type ApiProviderId } from "./apiProviders";
 import { renderMarkdown } from "./markdown";
+import { MessageRefs } from "./modules/MessageRefs";
 import { searchVault } from "./modules/vaultSearch";
 import { searchFiles } from "./files";
-import { tokenize, chunkText, saveChunks } from "./search";
+import { chunkText, saveChunks } from "./search";
 import { call, isTauri } from "./bridge";
 import { uid } from "./types";
 import { installMcpSync, scheduleMcpSync } from "./mcpSync";
@@ -34,7 +35,7 @@ import { isMcpFollowMain } from "./mcpPrefs";
 import { loadAppData, saveDocs as saveDocsDb, saveFiles as saveFilesDb, saveProjects as saveProjectsDb, saveLinks as saveLinksDb, saveSystems as saveSystemsDb, saveNotes as saveNotesDb, saveTodos as saveTodosDb, saveEvents as saveEventsDb, saveAttachments as saveAttachmentsDb, saveAccounts as saveAccountsDb, saveChats as saveChatsDb } from "./db";
 import { deriveSessionTitle, filterChatSessions, sortSessions, upsertSession } from "./chats";
 import { initChunks } from "./search";
-import { initFeedback, chunkIdOf, explicitSignalOf, recordOpenFeedback, setExplicitFeedback } from "./feedback";
+import { initFeedback } from "./feedback";
 import { initVectors } from "./embeddings";
 import { CHAT_MODEL_EVENT, getChatModel, hasStoredChatModel, setChatModel } from "./chatModels";
 import { OLLAMA_MODELS_EVENT, fetchInstalled, getInstalledModels } from "./ollamaModels";
@@ -141,129 +142,6 @@ function normalizeDocs(raw: KnowledgeDoc[]): KnowledgeDoc[] {
       origin: d.origin ?? d.name, importedAt: d.importedAt ?? 0,
     };
   });
-}
-
-function termsOf(query: string) {
-  return [...new Set(tokenize(query))].filter((t) => t.length >= 2 || /[一-鿿]/.test(t)).sort((a, b) => b.length - a.length);
-}
-
-/** 折叠态展示：优先取包含查询词的行，否则取第一行。 */
-function matchLine(text: string, query: string, max = 140) {
-  const terms = termsOf(query);
-  const lines = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-  const hit = terms.length
-    ? lines.find((l) => terms.some((t) => l.toLowerCase().includes(t.toLowerCase())))
-    : undefined;
-  const line = hit ?? lines[0] ?? text;
-  return line.length > max ? `${line.slice(0, max)}…` : line;
-}
-
-function Highlight({ text, query }: { text: string; query: string }) {
-  const terms = termsOf(query);
-  if (terms.length === 0) return <>{text}</>;
-  const parts: ReactNode[] = [];
-  let rest = text; let k = 0;
-  while (rest) {
-    let idx = -1; let term = "";
-    for (const t of terms) { const i = rest.toLowerCase().indexOf(t.toLowerCase()); if (i >= 0 && (idx < 0 || i < idx)) { idx = i; term = t; } }
-    if (idx < 0) { parts.push(rest); break; }
-    if (idx > 0) parts.push(rest.slice(0, idx));
-    parts.push(<mark key={k++}>{rest.slice(idx, idx + term.length)}</mark>);
-    rest = rest.slice(idx + term.length);
-  }
-  return <>{parts}</>;
-}
-
-function HitCard({ hit, query, origin }: { hit: SearchHit; query: string; origin?: string }) {
-  const [copied, setCopied] = useState(false);
-  const [copiedSrc, setCopiedSrc] = useState(false);
-  const [open, setOpen] = useState(false);
-  const isUrl = !!origin && /^https?:\/\//i.test(origin);
-
-  // 召回反馈（项3b）：👍/👎 显式信号（再点同向撤销）；展开/打开来源记弱正反馈。
-  const chunkId = chunkIdOf(hit.docId, hit.chunkIndex);
-  const [fbSignal, setFbSignal] = useState(() => explicitSignalOf(query, chunkId));
-  useEffect(() => {
-    const sync = () => setFbSignal(explicitSignalOf(query, chunkId));
-    sync();
-    window.addEventListener("am:feedback-changed", sync);
-    return () => window.removeEventListener("am:feedback-changed", sync);
-  }, [query, chunkId]);
-  const vote = (signal: 1 | -1) => setFbSignal(setExplicitFeedback(query, hit, signal));
-  const noteOpen = () => recordOpenFeedback(query, hit);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(hit.text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch { /* ignore */ }
-  };
-
-  const copySource = async () => {
-    if (!origin) return;
-    try {
-      await navigator.clipboard.writeText(origin);
-      setCopiedSrc(true);
-      window.setTimeout(() => setCopiedSrc(false), 1500);
-    } catch { /* ignore */ }
-  };
-
-  const openSource = async () => {
-    if (!origin) return;
-    noteOpen();
-    if (isTauri()) {
-      try { await call("open_url", { url: origin }); return; } catch { /* fallback */ }
-    }
-    window.open(origin, "_blank", "noopener,noreferrer");
-  };
-
-  const toggleOpen = () => {
-    if (!open) noteOpen();
-    setOpen((v) => !v);
-  };
-
-  return (
-    <div className={open ? "hit open" : "hit"}>
-      <div className="hit-head">
-        <div className="dim">
-          《{hit.docName}》· 片段 {hit.chunkIndex + 1} ·{" "}
-          {hit.bm25Score != null && hit.fbAdj
-            ? <>基础 {hit.bm25Score.toFixed(2)} · 反馈 {hit.fbAdj >= 0 ? "+" : ""}{hit.fbAdj.toFixed(2)} · 综合 {hit.score.toFixed(2)}</>
-            : <>BM25 {hit.score.toFixed(2)}</>}
-          {hit.fbDir === "up" && <span className="fb-note up"> · 因你的反馈加权</span>}
-          {hit.fbDir === "down" && <span className="fb-note down"> · 因你的反馈降权</span>}
-        </div>
-        <span className="fb-btns">
-          <button className={fbSignal === 1 ? "fb-btn on-up" : "fb-btn"} title="这条对我有用（再点撤销）" onClick={() => vote(1)}>👍</button>
-          <button className={fbSignal === -1 ? "fb-btn on-down" : "fb-btn"} title="这条不相关（再点撤销）" onClick={() => vote(-1)}>👎</button>
-          <button className="hit-toggle" onClick={toggleOpen}>{open ? "收起 ▲" : "展开 ▾"}</button>
-        </span>
-      </div>
-      <div className="hit-source">
-        <span className="dim">来源：</span>
-        {origin
-          ? isUrl
-            ? <a className="src-link" href={origin} onClick={(e) => { e.preventDefault(); void openSource(); }}>{origin}</a>
-            : <span className="mono">{origin}</span>
-          : <span className="dim">未记录（可在知识库补充来源）</span>}
-        {origin && <button onClick={() => void copySource()}>{copiedSrc ? "已复制 ✓" : "复制来源"}</button>}
-        {isUrl && <button onClick={() => void openSource()}>打开</button>}
-      </div>
-      {open ? (
-        <>
-          <div className="hit-body">
-            <Highlight text={hit.text.length > 1500 ? hit.text.slice(0, 1500) + "…" : hit.text} query={query} />
-          </div>
-          <div className="row" style={{ margin: "6px 0 0" }}>
-            <button onClick={() => void copy()}>{copied ? "已复制 ✓" : "复制片段"}</button>
-          </div>
-        </>
-      ) : (
-        <div className="hit-excerpt"><Highlight text={matchLine(hit.text, query)} query={query} /></div>
-      )}
-    </div>
-  );
 }
 
 export default function App() {
@@ -950,31 +828,7 @@ export default function App() {
                         ))}
                       </div>
                     )}
-                    {m.systemHits && m.systemHits.length > 0 && (
-                      <div className="file-hits">
-                        {m.systemHits.map((x) => <SystemHitCard key={x.id} sys={x} accounts={accounts} />)}
-                      </div>
-                    )}
-                    {m.fileHits && m.fileHits.length > 0 && (
-                      <div className="file-hits">
-                        {m.fileHits.map((f) => <FileHitCard key={f.id} entry={f} accountLabel={f.accountId ? (accounts.find((a) => a.id === f.accountId)?.label ?? "未知账号") : undefined} />)}
-                      </div>
-                    )}
-                    {m.vaultHits && m.vaultHits.length > 0 && (
-                      <div className="vault-hits">
-                        {m.vaultHits.map((h) => <VaultHitCard key={h.id} hit={h} />)}
-                      </div>
-                    )}
-                    {m.hits && m.hits.length > 0 && (
-                      <div className="hits">
-                        {m.hits.map((h, j) => (
-                          <HitCard key={j} hit={h} query={lastUserQuery(i)} origin={docs.find((d) => d.id === h.docId)?.origin} />
-                        ))}
-                      </div>
-                    )}
-                    {m.sources && m.sources.length > 0 && (
-                      <div className="sources">来源：{m.sources.map((s) => <span key={s} className="badge">{s}</span>)}</div>
-                    )}
+                    <MessageRefs message={m} query={lastUserQuery(i)} docs={docs} accounts={accounts} />
                     {m.vaultLocked && (
                       <div className="dim" style={{ marginTop: 6 }}>
                         保险库已锁定，密码明文未参与检索；到「保险库」解锁后可搜索密码内容。

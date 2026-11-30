@@ -152,6 +152,21 @@ summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 .msg .md hr { border: 0; border-top: 1px solid #e6eaf3; margin: 12px 0; }
 .msg .md img { max-width: 100%; border-radius: 8px; }
 .msg .md.streaming::after { content: ""; display: inline-block; width: 8px; height: 15px; margin-left: 3px; vertical-align: -2px; background: var(--accent); animation: md-caret-blink 1s steps(2, start) infinite; }
+
+/* ===== 参考来源收纳区（.msg-refs） ===== */
+.msg-refs { margin-top: 10px; border-top: 1px solid #eef0f7; padding-top: 8px; }
+.msg-refs-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: transparent; border-radius: 6px; text-align: left; cursor: pointer; align-self: stretch; font-size: 13px; }
+.msg-refs-head:hover:not(:disabled) { background: transparent; }
+.msg-refs-head:hover .msg-refs-title { color: var(--accent-strong); }
+.msg-refs-title { font-weight: 600; color: #3a445c; flex-shrink: 0; transition: color .15s ease; }
+.msg-refs-summary { color: #8a93a8; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.msg-refs-head .collapsible-arrow { margin-left: auto; }
+.msg-refs-body { display: flex; flex-direction: column; gap: 4px; }
+.msg-refs-body .sources { margin-top: 2px; }
+.refs-group { display: flex; flex-direction: column; }
+.refs-group-title { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #5b6578; margin-top: 8px; }
+.refs-group .hits, .refs-group .file-hits, .refs-group .vault-hits { margin-top: 6px; }
+.topn-select { height: 24px; padding: 0 6px; font-size: 12px; border: 1px solid #dbe1ee; border-radius: 6px; background: #f7f8fc; color: #3a445c; cursor: pointer; }
 @keyframes md-caret-blink { 50% { opacity: 0; } }
 
 .rounds { width: 240px; flex-shrink: 0; align-self: flex-start; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; background: #fff; border: 1px solid #e3e6f0; border-radius: 14px; padding: 8px; }
