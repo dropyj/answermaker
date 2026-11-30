@@ -277,7 +277,7 @@ export default function SyncPanel({ data, onMerge }: {
   /** 显式验证本会话口令：通过则单例标记已验证（并按记住开关落盘），不通过给明确报错。 */
   const doVerifyPass = async () => {
     setError(""); setMsg("");
-    if (!settings.verifier) { setError("尚未设置同步口令，请先在下方「设置同步口令」处设置"); return; }
+    if (!settings.verifier) { setError("尚未设置同步口令，请先在 ①「同步口令」卡下方「设置同步口令」处设置"); return; }
     if (!pass) { setError("请先输入同步口令再点「验证口令」"); return; }
     if (await checkSyncPassphrase(pass)) {
       notePassVerified(pass);
@@ -339,9 +339,9 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doExport = async () => {
     setError(""); setMsg("");
-    if (!settings.verifier) { setError("请先在下方「设置同步口令」处设置同步口令"); return; }
-    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再导出"); return; }
-    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对上方「本会话同步口令」）"); return; }
+    if (!settings.verifier) { setError("请先在 ①「同步口令」卡里设置同步口令"); return; }
+    if (!pass) { setError("请先在 ①「同步口令」卡输入本会话同步口令后再导出"); return; }
+    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对 ① 的「本会话同步口令」）"); return; }
     notePassVerified(pass);
     try {
       const payload = await buildPayload();
@@ -364,7 +364,7 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doImportText = async (text: string) => {
     setError(""); setMsg("");
-    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再导入"); return; }
+    if (!pass) { setError("请先在 ①「同步口令」卡输入本会话同步口令后再导入"); return; }
     try {
       const payload = await openSyncPackage(text, pass);
       notePassVerified(pass); // 能解开同步包即证明口令正确，顺手点亮已验证
@@ -477,9 +477,9 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doPush = async () => {
     setError(""); setMsg("");
-    if (!settings.verifier) { setError("请先在下方「设置同步口令」处设置同步口令"); return; }
-    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再推送"); return; }
-    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对上方「本会话同步口令」）"); return; }
+    if (!settings.verifier) { setError("请先在 ①「同步口令」卡里设置同步口令"); return; }
+    if (!pass) { setError("请先在 ①「同步口令」卡输入本会话同步口令后再推送"); return; }
+    if (!(await checkSyncPassphrase(pass))) { setError("同步口令不正确（请核对 ① 的「本会话同步口令」）"); return; }
     notePassVerified(pass);
     setServerBusy("push");
     try {
@@ -494,7 +494,7 @@ export default function SyncPanel({ data, onMerge }: {
 
   const doPull = async () => {
     setError(""); setMsg("");
-    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再拉取"); return; }
+    if (!pass) { setError("请先在 ①「同步口令」卡输入本会话同步口令后再拉取"); return; }
     setServerBusy("pull");
     try {
       const payload = await pullFromServer(pass);
@@ -512,7 +512,7 @@ export default function SyncPanel({ data, onMerge }: {
   /** 版本回滚（项7）：拉取指定旧版走既有 onMerge 合并（合并语义，非硬覆盖）。 */
   const doRollback = async (p: ServerPackageInfo) => {
     setError(""); setMsg("");
-    if (!pass) { setError("请先在上方「本会话同步口令」输入框输入同步口令后再回滚"); return; }
+    if (!pass) { setError("请先在 ①「同步口令」卡输入本会话同步口令后再回滚"); return; }
     if (!window.confirm(`把服务器 v${p.version}（设备「${p.deviceName}」，${new Date(p.updatedAt).toLocaleString()}）拉回并合并到本地？这是合并而非覆盖：本地独有数据会保留。`)) return;
     setServerBusy("rollback");
     try {
@@ -535,8 +535,21 @@ export default function SyncPanel({ data, onMerge }: {
     finally { setServerBusy(""); }
   };
 
+  // 口令就绪可视化（项2 布局）：① 卡头是口令三态；③④ 卡头是「能不能直接操作」的就绪徽标
+  const passStatusBadge = !settings.verifier
+    ? <span className="badge warn">尚未设置口令</span>
+    : passVerified
+      ? <span className="badge ok">已验证</span>
+      : <span className="badge warn">已设置 · 未验证</span>;
+  const passReady = !!settings.verifier && !!pass && passVerified;
+  const passBadge = !settings.verifier
+    ? <span className="badge warn">需先在 ① 设置口令</span>
+    : passReady
+      ? <span className="badge ok">口令已就绪 ✓</span>
+      : <span className="badge warn">需先在 ① 输入并验证口令</span>;
+
   return (
-    <div className="card">
+    <div className="sync-panel">
       <h3>跨设备同步（零知识加密）</h3>
       <div className="sync-howto">
         <strong>同步是怎么工作的</strong>
@@ -547,7 +560,7 @@ export default function SyncPanel({ data, onMerge }: {
         <ul>
           <li>
             <strong>同步口令</strong>：加密/解密同步包用，<strong>所有设备必须设成同一个</strong>；默认只保存一个校验块，口令本身不落盘（主动开启「记住口令」时除外，见口令区说明）。
-            <strong>丢失无法恢复</strong>——任何人（包括服务器）都解不开同步包。本页所有导出/推送/导入/拉取/回滚都用下方同一个「本会话同步口令」输入框。
+            <strong>丢失无法恢复</strong>——任何人（包括服务器）都解不开同步包。本页所有导出/推送/导入/拉取/回滚都用 ①「同步口令」卡里的同一个「本会话同步口令」。
           </li>
           <li>
             <strong>服务器账号密码</strong>：只用于登录同步服务器（选服务器通道时），与解密无关；改了账号密码，已同步的包仍用原同步口令解密。
@@ -563,51 +576,46 @@ export default function SyncPanel({ data, onMerge }: {
       {error && <p className="error">{error}</p>}
       {msg && <p className="notice">{msg}</p>}
 
-      <div className="form">
+      <div className="row" style={{ margin: "8px 0 0" }}>
         <input placeholder="本机设备名" value={device.name} onChange={(e) => { setDevice({ ...device, name: e.target.value }); setDeviceName(e.target.value); }} />
         <span className="dim">设备 ID：{device.id} · 上次同步：{settings.lastSyncAt ? `${new Date(settings.lastSyncAt).toLocaleString()}（来源 ${settings.lastSyncFrom || "本机"}）` : "尚未同步"}</span>
-        <div className="span-all">
-          <label className="dim" htmlFor="sync-session-pass">
-            本会话同步口令（导出 / 推送 / 导入 / 拉取 / 回滚都用它）
-            {!settings.verifier
-              ? <span className="badge warn">尚未设置口令</span>
-              : passVerified
-                ? <span className="badge ok">已验证</span>
-                : <span className="badge warn">已设置 · 未验证</span>}
-          </label>
-          <div className="row" style={{ margin: "4px 0" }}>
-            <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请先在下方设置"} value={pass} onChange={(e) => setPass(e.target.value)} onBlur={verifyPassSilently} style={{ flex: 1, minWidth: 200 }} />
+      </div>
+
+      <div className="sync-grid">
+        <section className="card sync-step">
+          <div className="sync-step-head"><span className="step-no">1</span><strong>同步口令</strong>{passStatusBadge}</div>
+          <p className="dim" style={{ margin: 0 }}>加密 / 解密同步包用，所有设备必须设成同一个；与 ② 里登录服务器用的「账号密码」是两回事。</p>
+          <label className="dim" htmlFor="sync-session-pass">本会话同步口令（③④ 的操作都用它）</label>
+          <div className="row" style={{ margin: 0 }}>
+            <input id="sync-session-pass" type="password" placeholder={settings.verifier ? "输入同步口令" : "尚未设置同步口令，请先在本卡下方设置"} value={pass} onChange={(e) => setPass(e.target.value)} onBlur={verifyPassSilently} style={{ flex: 1, minWidth: 160 }} />
             <button disabled={!pass || passVerified} onClick={() => void doVerifyPass()}>{passVerified ? "已验证" : "验证口令"}</button>
           </div>
           <div className="dim">口令保存在本会话内：切换到别的页面再回来不会清，关掉应用才清。输入后失焦会自动静默验证一次，也可点「验证口令」。</div>
-          {!pass && <div className="dim">未输入时，需要口令的按钮仍可点击，但点了会提示先输入口令。</div>}
-          <label className="dim" style={{ display: "block", marginTop: 6 }}>
+          {!pass && <div className="dim">未输入时，③④ 里需要口令的按钮仍可点击，但点了会提示先来这里输入。</div>}
+          <label className="dim" style={{ display: "block" }}>
             <input type="checkbox" checked={settings.rememberPass} onChange={(e) => toggleRememberPass(e.target.checked)} /> 记住口令（本机）
           </label>
           <div className="dim">开启后每台设备只需输入一次：口令跟随当前登录态保存在本机，下次打开自动载入并校验，退出登录自动清除。注意：记住后口令保存在本机（localStorage），能打开本机应用数据的人即可解密你的同步包，安全性低于每次输入；退出登录会自动清除。</div>
-        </div>
-      </div>
+          <div className="sync-subbox">
+            <strong>{settings.verifier ? "修改同步口令" : "设置同步口令"}</strong>
+            {settings.verifier && <input type="password" placeholder="当前口令（修改时先校验）" value={curPass} onChange={(e) => setCurPass(e.target.value)} />}
+            <input type="password" placeholder="新同步口令（至少 6 位，所有设备设成同一个）" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
+            <div className="row" style={{ margin: 0 }}>
+              <button onClick={() => void doSetPassphrase()}>{settings.verifier ? "确认修改口令" : "设置同步口令"}</button>
+              <span className="dim">这里是把口令<strong>定下来/改掉</strong>（只存校验块），与上方会话口令输入是两回事；设置成功后会自动填入上方并标记已验证。</span>
+            </div>
+          </div>
+        </section>
 
-      <div style={{ marginTop: 10 }}>
-        <strong>{settings.verifier ? "修改同步口令" : "设置同步口令"}</strong>
-        <div className="form" style={{ marginTop: 6 }}>
-          {settings.verifier && <input type="password" placeholder="当前口令（修改时先校验）" value={curPass} onChange={(e) => setCurPass(e.target.value)} />}
-          <input type="password" placeholder="新同步口令（至少 6 位，所有设备设成同一个）" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
-        </div>
-        <div className="row">
-          <button onClick={() => void doSetPassphrase()}>{settings.verifier ? "确认修改口令" : "设置同步口令"}</button>
-          <span className="dim">与上方「本会话同步口令」是两回事：这里是把口令<strong>定下来/改掉</strong>（只存校验块）；设置成功后会自动填入上方输入框。</span>
-        </div>
-      </div>
-
-      <div className="form" style={{ marginTop: 10 }}>
-        <select value={settings.channel} onChange={(e) => save({ ...settings, channel: e.target.value as SyncChannel })}>
-          <option value="folder">通道：本地文件夹（已实现）</option>
-          <option value="sync-drive">通道：同步盘 / Git 文件夹（同一机制，选网盘/Git 目录即可）</option>
-          <option value="server">通道：自托管服务器端点（已实现）</option>
-        </select>
-        {settings.channel !== "server" && (
-          <div className="span-all">
+        <section className="card sync-step">
+          <div className="sync-step-head"><span className="step-no">2</span><strong>同步通道</strong></div>
+          <select value={settings.channel} onChange={(e) => save({ ...settings, channel: e.target.value as SyncChannel })}>
+            <option value="folder">通道：本地文件夹（已实现）</option>
+            <option value="sync-drive">通道：同步盘 / Git 文件夹（同一机制，选网盘/Git 目录即可）</option>
+            <option value="server">通道：自托管服务器端点（已实现）</option>
+          </select>
+          {settings.channel !== "server" && (
+          <div>
             <strong>本地同步文件夹</strong>
             <div>
               <span className="dim">当前文件夹：</span>
@@ -626,11 +634,11 @@ export default function SyncPanel({ data, onMerge }: {
                     ? "读取中…"
                     : pkgInfo.exists
                       ? <>已存在 · {formatBytes(pkgInfo.sizeBytes ?? 0)}{pkgInfo.modifiedAt ? ` · 最后修改 ${new Date(pkgInfo.modifiedAt).toLocaleString()}` : ""}</>
-                      : "尚不存在（点下方「立即导出同步包」后生成；文件夹不存在时导出会自动创建）"}
+                      : "尚不存在（点 ④「立即导出同步包」后生成；文件夹不存在时导出会自动创建）"}
                 {isTauri() && folderInfo !== null && !folderInfo.exists && "（注意：该文件夹目前还不存在，导出时会自动创建）"}
               </div>
             )}
-            <input placeholder="手动输入同步文件夹路径，如 D:\Cloud\AnswerMaker 或 ~/git/answermaker-sync" value={settings.folderPath} onChange={(e) => save({ ...settings, folderPath: e.target.value })} />
+            <input placeholder="手动输入同步文件夹路径，如 D:\Cloud\AnswerMaker 或 ~/git/answermaker-sync" value={settings.folderPath} onChange={(e) => save({ ...settings, folderPath: e.target.value })} style={{ width: "100%", boxSizing: "border-box" }} />
             <div className="row" style={{ margin: "4px 0" }}>
               <button onClick={() => void pickFolder()}>选择文件夹…</button>
               <button disabled={!settings.folderPath.trim() || !isTauri() || folderInfo?.exists === false} onClick={() => void openFolder()}>打开文件夹</button>
@@ -646,7 +654,7 @@ export default function SyncPanel({ data, onMerge }: {
         )}
         {settings.channel === "server" && (
           <>
-            <input placeholder="服务器端点 URL（默认 https://heytiger.cn/amsync，可改自建端点）" value={settings.serverEndpoint} onChange={(e) => save({ ...settings, serverEndpoint: e.target.value })} />
+            <input placeholder="服务器端点 URL（默认 https://heytiger.cn/amsync，可改自建端点）" value={settings.serverEndpoint} onChange={(e) => save({ ...settings, serverEndpoint: e.target.value })} style={{ width: "100%", boxSizing: "border-box" }} />
             {loggedIn ? (
               <div className="account-card">
                 <div className="account-avatar">{(settings.accountEmail || authEmail || "?").trim().charAt(0).toUpperCase()}</div>
@@ -676,7 +684,7 @@ export default function SyncPanel({ data, onMerge }: {
               </>
             )}
             {loggedIn && (
-              <div className="span-all">
+              <div>
                 <div className="row">
                   <strong>登录设备</strong>
                   <button disabled={sessionBusy} onClick={() => void refreshSessions()}>刷新</button>
@@ -699,16 +707,16 @@ export default function SyncPanel({ data, onMerge }: {
                 </ul>
               </div>
             )}
-            <details className="span-all">
+            <details>
               <summary className="dim">高级：手动 Token（兼容旧设备 Token，可不填）</summary>
-              <input type="password" placeholder="设备 Token（Bearer，只存本机；已登录账号时优先用会话 Token）" value={settings.serverToken} onChange={(e) => save({ ...settings, serverToken: e.target.value })} />
+              <input type="password" placeholder="设备 Token（Bearer，只存本机；已登录账号时优先用会话 Token）" value={settings.serverToken} onChange={(e) => save({ ...settings, serverToken: e.target.value })} style={{ width: "100%", boxSizing: "border-box" }} />
             </details>
-            <p className="hint span-all">
+            <p className="hint">
               服务器只保存 .amsync 密文包与版本元信息，保持零知识；同步包按<strong>登录账号隔离存储</strong>，不同账号互不可见。
               默认端点为官方服务（HTTPS）；也可改成自建端点。账号密码不落盘，只保存会话 Token 于本机浏览器存储，不进同步包。
             </p>
             {loggedIn && (
-              <details className="span-all">
+              <details>
                 <summary className="dim">修改账号密码</summary>
                 <div className="form" style={{ marginTop: 6 }}>
                   <input type="password" placeholder="当前密码" value={pwCur} onChange={(e) => setPwCur(e.target.value)} autoComplete="current-password" />
@@ -720,7 +728,7 @@ export default function SyncPanel({ data, onMerge }: {
               </details>
             )}
             {loggedIn && isAdmin && (
-              <div className="invite-panel span-all">
+              <div className="invite-panel">
                 <div className="invite-head">
                   <strong>邀请码管理（管理员）</strong>
                   <button disabled={inviteBusy} onClick={() => void doCreateInvite()}>{inviteBusy ? "生成中…" : "生成邀请码"}</button>
@@ -751,11 +759,12 @@ export default function SyncPanel({ data, onMerge }: {
               </div>
             )}
           </>
-        )}
-      </div>
+          )}
+        </section>
 
-      {settings.channel === "server" && (
-        <div style={{ marginTop: 10 }}>
+        {settings.channel === "server" && (
+        <section className="card sync-step sync-span2">
+          <div className="sync-step-head"><span className="step-no">3</span><strong>同步操作</strong>{passBadge}</div>
           {remoteNotice && (
             <div className="warnbox">
               {remoteNotice.kind === "pull" ? (
@@ -776,7 +785,7 @@ export default function SyncPanel({ data, onMerge }: {
             <label>
               <input type="checkbox" checked={settings.autoSync} onChange={(e) => save({ ...settings, autoSync: e.target.checked })} /> 自动同步（实验）
             </label>
-            <span className="dim">开启后，在本页「本会话同步口令」已输入且校验通过、数据有变更时，停顿 15 秒自动静默推送到服务器；失败只更新下方状态行，不弹窗。默认关。</span>
+            <span className="dim">开启后，在 ①「同步口令」已输入且校验通过、数据有变更时，停顿 15 秒自动静默推送到服务器；失败只更新下方状态行，不弹窗。默认关。</span>
           </div>
           {autoMsg && <p className="dim">{autoMsg}</p>}
           <div className="row">
@@ -792,14 +801,13 @@ export default function SyncPanel({ data, onMerge }: {
             <button disabled={!serverUsable || serverBusy !== ""} onClick={() => void doListPkgs()}>
               {serverBusy === "list" ? "读取中…" : "刷新服务器版本列表"}
             </button>
-            {!pass && <span className="dim">推送 / 拉取 / 回滚需先输入上方「本会话同步口令」</span>}
           </div>
           <p className="dim" style={{ marginTop: 0 }}>
             按钮用途：连接测试 = 只检查端点可达与服务身份，不传数据；立即推送到服务器 = 把本机当前数据加密打包上传，成为服务器最新版（旧版保留在下方版本列表里）；
             从服务器拉取并合并 = 下载服务器最新版、解密后合并进本机（本机独有数据保留）；刷新服务器版本列表 = 查看服务器保留的历史版本（最多 10 版）；
             版本列表旧版行尾的「回滚到此版本」= 把该历史版本拉下来合并进本机，是合并而非硬恢复。
           </p>
-          {!serverUsable && <p className="hint">先登录服务器账号（或在「高级：手动 Token」里填写设备 Token）后，推送 / 拉取 / 版本列表按钮才可用（连接测试只需端点）。推送 / 拉取 / 回滚都用上方「本会话同步口令」，与账号密码无关。</p>}
+          {!serverUsable && <p className="hint">先在 ② 登录服务器账号（或在「高级：手动 Token」里填写设备 Token）后，推送 / 拉取 / 版本列表按钮才可用（连接测试只需端点）。推送 / 拉取 / 回滚都用 ① 的「本会话同步口令」，与账号密码无关。</p>}
           <p className="dim">
             上次推送：{settings.lastPushAt ? `${new Date(settings.lastPushAt).toLocaleString()}（${settings.lastPushMsg}）` : "尚未推送"}
             <br />
@@ -830,31 +838,34 @@ export default function SyncPanel({ data, onMerge }: {
                 </div>
               )
           )}
-        </div>
-      )}
+        </section>
+        )}
 
-      {settings.channel === "server" && (
-        <p className="hint">
-          服务器通道下，上方「本地同步文件夹」不参与自动同步；下方按钮仍可手动使用——「立即导出同步包」会把同步包下载成文件（不写入文件夹），
-          「选择 .amsync 文件导入」可把手动拿到的包合并进本机。如需固定导出到某个文件夹，请切换到本地文件夹 / 同步盘通道再设置路径。
-        </p>
-      )}
-      <div className="row">
-        <button onClick={() => void doExport()}>立即导出同步包</button>
-        {isTauri() && settings.channel !== "server" && <button onClick={() => void doImportFromFolder()}>从文件夹导入并合并</button>}
-        <button onClick={() => fileRef.current?.click()}>选择 .amsync 文件导入</button>
-        <input ref={fileRef} type="file" accept=".amsync" style={{ display: "none" }} onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (f) void f.text().then(doImportText);
-        }} />
-        {!pass && <span className="dim">需先输入上方「本会话同步口令」</span>}
+        <section className={`card sync-step${settings.channel === "server" ? "" : " sync-span2"}`}>
+          <div className="sync-step-head"><span className="step-no">4</span><strong>手动导入 / 导出</strong>{passBadge}</div>
+          {settings.channel === "server" && (
+            <p className="hint">
+              服务器通道下，② 的「本地同步文件夹」不参与同步；本卡按钮仍可手动使用——「立即导出同步包」会把同步包下载成文件（不写入文件夹），
+              「选择 .amsync 文件导入」可把手动拿到的包合并进本机。如需固定导出到某个文件夹，请在 ② 切换到本地文件夹 / 同步盘通道再设置路径。
+            </p>
+          )}
+          <div className="row" style={{ margin: 0 }}>
+            <button onClick={() => void doExport()}>立即导出同步包</button>
+            {isTauri() && settings.channel !== "server" && <button onClick={() => void doImportFromFolder()}>从文件夹导入并合并</button>}
+            <button onClick={() => fileRef.current?.click()}>选择 .amsync 文件导入</button>
+            <input ref={fileRef} type="file" accept=".amsync" style={{ display: "none" }} onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void f.text().then(doImportText);
+            }} />
+          </div>
+          <p className="dim" style={{ margin: 0 }}>
+            按钮用途：立即导出同步包 = 把本机当前数据用同步口令加密打包成 .amsync 文件（文件夹/同步盘通道写入 ② 的同步文件夹，其余情况下载成文件），手动搬运 / 放网盘时用；
+            从文件夹导入并合并 = 读取 ② 同步文件夹里的同步包、解密后合并进本机；选择 .amsync 文件导入 = 手动选一个同步包文件解密合并。两种导入都是合并语义，本机独有数据不会被覆盖清除。
+          </p>
+          {!isUnlocked() && <p className="hint">当前保险库未解锁：导出将不包含保险库条目；导入含保险库条目的同步包时，保险库部分会被跳过并提示。</p>}
+        </section>
       </div>
-      <p className="dim" style={{ marginTop: 0 }}>
-        按钮用途：立即导出同步包 = 把本机当前数据用同步口令加密打包成 .amsync 文件（文件夹/同步盘通道写入上方同步文件夹，其余情况下载成文件），手动搬运 / 放网盘时用；
-        从文件夹导入并合并 = 读取同步文件夹里的同步包、解密后合并进本机；选择 .amsync 文件导入 = 手动选一个同步包文件解密合并。两种导入都是合并语义，本机独有数据不会被覆盖清除。
-      </p>
-      {!isUnlocked() && <p className="hint">当前保险库未解锁：导出将不包含保险库条目；导入含保险库条目的同步包时，保险库部分会被跳过并提示。</p>}
     </div>
   );
 }
