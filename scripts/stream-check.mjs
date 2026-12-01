@@ -41,8 +41,9 @@ try {
     logLevel: "silent",
   });
   const {
-    NdjsonParser, ollamaStreamEvent, StreamPartialError,
+    NdjsonParser, ollamaStreamEvent, ollamaStreamStats, StreamPartialError,
     SseParser, sseErrorMessage, openAiStreamToken, anthropicStreamToken,
+    openAiStreamUsage, anthropicStreamUsage,
   } = await import(pathToFileURL(bundlePath).href);
 
   // 模拟 Chat.ts 的读取循环：字节流 → TextDecoder 流式解码 → NdjsonParser → 事件
@@ -173,6 +174,25 @@ try {
     sseErrorMessage(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })) === "Overloaded");
   check("SSE 无 error 时回 null",
     sseErrorMessage(JSON.stringify({ choices: [] })) === null && sseErrorMessage("[DONE]") === null);
+
+  // ---- 生成统计抽取（优化项4） ----
+  {
+    const stats = ollamaStreamStats({ done: true, eval_count: 90, eval_duration: 3_000_000_000 });
+    check("Ollama 末帧统计：tokens 与 tok/s",
+      stats?.tokens === 90 && Math.abs((stats?.tokPerSec ?? 0) - 30) < 1e-9, JSON.stringify(stats));
+    check("Ollama 非末帧无统计", ollamaStreamStats({ done: false, eval_count: 5 }) === null);
+    check("Ollama 末帧缺字段回 null", ollamaStreamStats({ done: true }) === null);
+    check("OpenAI usage 帧取 completion_tokens",
+      openAiStreamUsage(JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 42, total_tokens: 52 } })) === 42);
+    check("OpenAI 普通增量帧无 usage",
+      openAiStreamUsage(JSON.stringify({ choices: [{ delta: { content: "x" } }] })) === null &&
+      openAiStreamUsage("[DONE]") === null);
+    check("Anthropic message_delta 取 output_tokens",
+      anthropicStreamUsage(JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 77 } })) === 77);
+    check("Anthropic 其它帧无 usage",
+      anthropicStreamUsage(JSON.stringify({ type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } })) === null &&
+      anthropicStreamUsage(JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "x" } })) === null);
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

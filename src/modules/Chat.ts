@@ -1,7 +1,7 @@
 import type { ChatMessage, ChatMode, FileEntry, KnowledgeDoc, ModelId, SearchHit, SystemEntry, VaultHit } from "../types";
 import { bm25Search, searchKnowledge } from "../search";
 import { OLLAMA_BASE } from "../ollamaModels";
-import { NdjsonParser, StreamPartialError, linkExternalAbort, ollamaStreamEvent } from "../streaming";
+import { NdjsonParser, StreamPartialError, linkExternalAbort, ollamaStreamEvent, ollamaStreamStats, type StreamStats } from "../streaming";
 
 export const MODELS: { id: ModelId; label: string }[] = [
   { id: "ollama", label: "Ollama 本地" },
@@ -146,6 +146,7 @@ history: ChatMessage[],
 context: string | undefined,
 onToken: (delta: string) => void,
 externalSignal?: AbortSignal,
+onStats?: (stats: StreamStats) => void,
 ): Promise<string> {
 const ctrl = new AbortController();
 const timer = setTimeout(() => ctrl.abort(), 300_000); // 流式整体上限 5 分钟（非流式为 30 秒）
@@ -168,6 +169,9 @@ for (const ev of events) {
 const { content, error } = ollamaStreamEvent(ev);
 if (error) throw new Error(`Ollama 流式错误：${error}`);
 if (content) { acc += content; onToken(content); }
+// 优化项4：末帧带 eval_count/eval_duration，回收为生成统计
+const stats = ollamaStreamStats(ev);
+if (stats && onStats) onStats(stats);
 }
 };
 for (;;) {

@@ -21,7 +21,7 @@
 import {
   addVaultItem, deleteVaultItem, decryptVaultItem, hasVaultMeta, isUnlocked, listEncItems,
 } from "./crypto";
-import { SseParser, StreamPartialError, anthropicStreamToken, linkExternalAbort, openAiStreamToken, sseErrorMessage } from "./streaming";
+import { SseParser, StreamPartialError, anthropicStreamToken, anthropicStreamUsage, linkExternalAbort, openAiStreamToken, openAiStreamUsage, sseErrorMessage, type StreamStats } from "./streaming";
 import type { ChatMessage } from "./types";
 
 export type ApiProviderId = "openai" | "anthropic";
@@ -197,6 +197,8 @@ async function consumeSseStream(
   label: string,
   onToken: (delta: string) => void,
   userStopped: () => boolean = () => false,
+  usageOf?: (data: string) => number | null,
+  onStats?: (stats: StreamStats) => void,
 ): Promise<string> {
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -206,9 +208,16 @@ async function consumeSseStream(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let acc = "";
+  // 优化项4：usage 帧给出的输出 token 数（累计值，取最后一帧）；速度按全程耗时折算
+  let usageTokens: number | null = null;
+  const startedAt = Date.now();
   const parser = new SseParser((data) => {
     const err = sseErrorMessage(data);
     if (err) throw new Error(`${label} 流式错误：${err}`);
+    if (usageOf) {
+      const u = usageOf(data);
+      if (u !== null) usageTokens = u;
+    }
     const token = tokenOf(data);
     if (token) {
       acc += token;
@@ -222,6 +231,10 @@ async function consumeSseStream(
       parser.push(decoder.decode(value, { stream: true }));
     }
     parser.end();
+    if (usageTokens !== null && onStats) {
+      const secs = (Date.now() - startedAt) / 1000;
+      onStats({ tokens: usageTokens, tokPerSec: secs > 0 ? usageTokens / secs : undefined });
+    }
   } catch (e) {
     if (userStopped()) throw new StreamPartialError(acc, "已停止生成", true);
     if (acc) throw new StreamPartialError(acc, e instanceof Error ? e.message : String(e));
@@ -244,6 +257,7 @@ export async function streamApiChat(
   context: string | undefined,
   onToken: (delta: string) => void,
   externalSignal?: AbortSignal,
+  onStats?: (stats: StreamStats) => void,
 ): Promise<string> {
   const cfg = loadApiConfig()[provider];
   const base = cfg.baseUrl.replace(/\/+$/, "");
@@ -263,10 +277,12 @@ export async function streamApiChat(
           model: cfg.model,
           messages: buildMessages(history, context),
           stream: true,
+          // 优化项4：要求末帧带 usage（输出 token 数），供生成信息小字展示
+          stream_options: { include_usage: true },
         }),
         signal: ctrl.signal,
       });
-      return await consumeSseStream(res, openAiStreamToken, label, onToken, link.userStopped);
+      return await consumeSseStream(res, openAiStreamToken, label, onToken, link.userStopped, openAiStreamUsage, onStats);
     }
     const res = await fetch(`${base}/v1/messages`, {
       method: "POST",
@@ -284,7 +300,7 @@ export async function streamApiChat(
       }),
       signal: ctrl.signal,
     });
-    return await consumeSseStream(res, anthropicStreamToken, label, onToken, link.userStopped);
+    return await consumeSseStream(res, anthropicStreamToken, label, onToken, link.userStopped, anthropicStreamUsage, onStats);
   } catch (e) {
     // fetch 阶段（响应头未到）被外部停止：还没进 consumeSseStream，在这里统一转
     if (link.userStopped() && !(e instanceof StreamPartialError)) {

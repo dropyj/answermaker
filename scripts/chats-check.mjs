@@ -24,7 +24,7 @@ try {
   const {
     sessionTitle, deriveSessionTitle, filterChatSessions,
     sortSessions, upsertSession, serializeSessions, parseSessions,
-    prevUserIndex, truncateAt, exportReplyFileName,
+    prevUserIndex, truncateAt, exportReplyFileName, formatGenMeta,
   } = await import(pathToFileURL(bundlePath).href);
 
   // —— 标题生成 ——
@@ -103,6 +103,28 @@ try {
     exportReplyFileName("  ", "  \n ") === "回复.md");
   check("exportReplyFileName 截断 40 字",
     exportReplyFileName("长".repeat(50), "").length === 43);
+
+  // —— 生成信息小字（优化项4） ——
+  check("formatGenMeta 完整格式",
+    formatGenMeta({ model: "qwen2.5:3b", durationMs: 3200, tokens: 90, tokPerSec: 28.4 }) === "qwen2.5:3b · 3.2s · 28 tok/s",
+    formatGenMeta({ model: "qwen2.5:3b", durationMs: 3200, tokens: 90, tokPerSec: 28.4 }));
+  check("formatGenMeta 无速度时展示 token 数",
+    formatGenMeta({ model: "gpt-4o-mini", durationMs: 1500, tokens: 42 }) === "gpt-4o-mini · 1.5s · 42 tokens");
+  check("formatGenMeta 仅模型与耗时",
+    formatGenMeta({ model: "本地检索", durationMs: 120 }) === "本地检索 · 0.1s");
+  check("formatGenMeta 全缺回空串",
+    formatGenMeta(undefined) === "" && formatGenMeta({ model: "", durationMs: 0 }) === "");
+  const withMeta = [{
+    id: "m", title: "带 meta", createdAt: 1, updatedAt: 2, model: "ollama", mode: "chat",
+    messages: [
+      { role: "user", text: "问" },
+      { role: "assistant", text: "答", meta: { model: "qwen2.5:3b", durationMs: 3200, tokens: 90, tokPerSec: 28.4 } },
+    ],
+  }];
+  const metaRt = parseSessions(serializeSessions(withMeta));
+  check("meta 随会话序列化往返存活",
+    metaRt.length === 1 && metaRt[0].messages[1].meta?.model === "qwen2.5:3b" &&
+    metaRt[0].messages[1].meta?.tokPerSec === 28.4);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

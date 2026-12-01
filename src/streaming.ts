@@ -102,6 +102,29 @@ export function ollamaStreamEvent(ev: Record<string, unknown>): {
   return { content, done: ev.done === true, error };
 }
 
+/** 生成统计（优化项4）：流结束时回收的 token 数与速度；提供方没有就缺省。 */
+export interface StreamStats {
+  tokens?: number;
+  tokPerSec?: number;
+}
+
+/**
+ * Ollama 末帧（done=true）统计抽取：eval_count = 生成 token 数，
+ * eval_duration = 生成耗时（纳秒）。非末帧或字段缺失回 null。
+ */
+export function ollamaStreamStats(ev: Record<string, unknown>): StreamStats | null {
+  if (ev.done !== true) return null;
+  const count = typeof ev.eval_count === "number" && ev.eval_count > 0 ? ev.eval_count : undefined;
+  const durNs = typeof ev.eval_duration === "number" && ev.eval_duration > 0 ? ev.eval_duration : undefined;
+  if (count === undefined && durNs === undefined) return null;
+  const stats: StreamStats = {};
+  if (count !== undefined) stats.tokens = count;
+  if (count !== undefined && durNs !== undefined) {
+    stats.tokPerSec = count / (durNs / 1e9);
+  }
+  return stats;
+}
+
 // ---- SSE（Server-Sent Events）：OpenAI / Anthropic 流式响应 ----
 
 /**
@@ -190,5 +213,39 @@ export function anthropicStreamToken(data: string): string {
     return "";
   } catch {
     return "";
+  }
+}
+
+/**
+ * OpenAI 流式 usage 抽取（优化项4）：仅当请求带 stream_options.include_usage
+ * 时，末尾会有一帧 choices 为空、带 usage 的事件；取 completion_tokens。
+ * 普通增量帧回 null。
+ */
+export function openAiStreamUsage(data: string): number | null {
+  if (data.trim() === "[DONE]") return null;
+  try {
+    const j = JSON.parse(data) as { usage?: { completion_tokens?: unknown } };
+    const n = j?.usage?.completion_tokens;
+    return typeof n === "number" && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Anthropic 流式 usage 抽取（优化项4）：message_delta 帧的 usage.output_tokens
+ * 为累计输出 token 数（取最后一帧）；其余帧回 null。
+ */
+export function anthropicStreamUsage(data: string): number | null {
+  try {
+    const j = JSON.parse(data) as {
+      type?: string;
+      usage?: { output_tokens?: unknown };
+    };
+    if (j?.type !== "message_delta") return null;
+    const n = j?.usage?.output_tokens;
+    return typeof n === "number" && n > 0 ? n : null;
+  } catch {
+    return null;
   }
 }

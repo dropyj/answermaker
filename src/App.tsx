@@ -22,8 +22,8 @@ import OllamaBootstrap from "./modules/OllamaBootstrap";
 import Onboarding, { isOnboarded, markOnboarded } from "./modules/Onboarding";
 import VaultHitCard from "./modules/VaultHitCard";
 import { MODELS, MODES, mockReply, ollamaChatStream, ragFallbackReply, retrieveAsync, searchReply } from "./modules/Chat";
-import { StreamPartialError } from "./streaming";
-import { resolveApiKey, streamApiChat, type ApiProviderId } from "./apiProviders";
+import { StreamPartialError, type StreamStats } from "./streaming";
+import { loadApiConfig, resolveApiKey, streamApiChat, type ApiProviderId } from "./apiProviders";
 import { renderMarkdown } from "./markdown";
 import { useThemePref, watchSystemTheme, type ThemePref } from "./theme";
 import { MessageRefs } from "./modules/MessageRefs";
@@ -35,14 +35,14 @@ import { uid } from "./types";
 import { installMcpSync, scheduleMcpSync } from "./mcpSync";
 import { isMcpFollowMain } from "./mcpPrefs";
 import { loadAppData, saveDocs as saveDocsDb, saveFiles as saveFilesDb, saveProjects as saveProjectsDb, saveLinks as saveLinksDb, saveSystems as saveSystemsDb, saveNotes as saveNotesDb, saveTodos as saveTodosDb, saveEvents as saveEventsDb, saveAttachments as saveAttachmentsDb, saveAccounts as saveAccountsDb, saveChats as saveChatsDb } from "./db";
-import { deriveSessionTitle, exportReplyFileName, filterChatSessions, prevUserIndex, sortSessions, truncateAt, upsertSession } from "./chats";
+import { deriveSessionTitle, exportReplyFileName, filterChatSessions, formatGenMeta, prevUserIndex, sortSessions, truncateAt, upsertSession } from "./chats";
 import { initChunks } from "./search";
 import { initFeedback } from "./feedback";
 import { initVectors } from "./embeddings";
 import { CHAT_MODEL_EVENT, getChatModel, hasStoredChatModel, setChatModel } from "./chatModels";
 import { OLLAMA_MODELS_EVENT, fetchInstalled, getInstalledModels } from "./ollamaModels";
 import { initVaultStore } from "./crypto";
-import type { Account, AgentCli, CalEvent, ChatMessage, ChatMode, ChatSessionRecord, FileEntry, KnowledgeDoc, ModelId, Note, OllamaStatus, Project, ProjectLink, SearchHit, SecretRequest, SystemEntry, Todo, VaultHit } from "./types";
+import type { Account, AgentCli, CalEvent, ChatMessage, ChatMode, ChatSessionRecord, FileEntry, GenMeta, KnowledgeDoc, ModelId, Note, OllamaStatus, Project, ProjectLink, SearchHit, SecretRequest, SystemEntry, Todo, VaultHit } from "./types";
 
 type Section = SectionKey;
 const NAV: { id: Section; label: string; icon: string }[] = [
@@ -655,6 +655,23 @@ export default function App() {
     setMessages(history);
     setActiveRound(history.length - 1);
 
+    // 生成信息（优化项4）：统一组装 meta（模型 + 耗时 + 流式回收的 token/速度）
+    const roundStartedAt = Date.now();
+    const makeMeta = (modelLabel: string, stats?: StreamStats, from?: number): GenMeta => ({
+      model: modelLabel,
+      durationMs: Date.now() - (from ?? roundStartedAt),
+      ...(stats?.tokens ? { tokens: stats.tokens } : {}),
+      ...(stats?.tokPerSec ? { tokPerSec: stats.tokPerSec } : {}),
+    });
+    /** 流式结束后把 meta 补到最后一条 assistant 消息上（streamAssistant 统一落字后调用）。 */
+    const patchStreamMeta = (modelLabel: string, stats: StreamStats | undefined, from: number) => {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || last.role !== "assistant") return prev;
+        return [...prev.slice(0, -1), { ...last, meta: makeMeta(modelLabel, stats, from) }];
+      });
+    };
+
     // 本地搜索：知识库 BM25 + 保险库（默认锁定只搜元数据）
     if (sendMode === "search") {
       let vaultHits: VaultHit[] = [];
@@ -668,7 +685,10 @@ export default function App() {
         vaultError = String(e);
       }
       const kbHits = await retrieveAsync(q, docs);
-      setMessages([...history, searchReply(q, docs, vaultHits, locked, vaultError, searchFiles(q, files), searchSystems(q, systems), kbHits)]);
+      setMessages([...history, {
+        ...searchReply(q, docs, vaultHits, locked, vaultError, searchFiles(q, files), searchSystems(q, systems), kbHits),
+        meta: makeMeta("本地检索"),
+      }]);
       return;
     }
 
@@ -734,6 +754,7 @@ export default function App() {
         const text = await call<string>("agent_run", { agent, prompt });
         setMessages([...history, {
           role: "assistant", kind: sendMode, text,
+          meta: makeMeta(info?.name ?? agent),
           systemHits: systemHits.length ? systemHits : undefined,
           hits: hits.length ? hits : undefined,
           vaultHits: vaultHits.length ? vaultHits : undefined,
@@ -762,9 +783,12 @@ export default function App() {
       };
       const ctrl = new AbortController();
       streamCtrlRef.current = ctrl;
+      let streamStats: StreamStats | undefined;
+      const genStartedAt = Date.now();
       try {
         await streamAssistant(setMessages, history, template, (onToken) =>
-          ollamaChatStream(ollamaModel, history, context || undefined, onToken, ctrl.signal));
+          ollamaChatStream(ollamaModel, history, context || undefined, onToken, ctrl.signal, (s) => { streamStats = s; }));
+        patchStreamMeta(ollamaModel, streamStats, genStartedAt);
       } catch {
         // 流开始前失败：走原有非流式/本地回退路径，标注不变
         const fallback = hits.length
@@ -775,6 +799,7 @@ export default function App() {
         setMessages([...history, {
           ...fallback,
           kind: "chat",
+          meta: makeMeta("本地回退"),
           systemHits: systemHits.length ? systemHits : undefined,
           vaultHits: vaultHits.length ? vaultHits : undefined,
           fileHits: fileHits.length ? fileHits : undefined,
@@ -820,6 +845,7 @@ export default function App() {
         ...fallback,
         kind: "chat",
         ...fallbackExtras,
+        meta: makeMeta("本地回退"),
         text: `${keyNote}\n\n${fallback.text}`,
       }]);
       return;
@@ -834,15 +860,19 @@ export default function App() {
     };
     const ctrl = new AbortController();
     streamCtrlRef.current = ctrl;
+    let streamStats: StreamStats | undefined;
+    const genStartedAt = Date.now();
     try {
       await streamAssistant(setMessages, history, template, (onToken) =>
-        streamApiChat(provider, apiKey as string, history, context || undefined, onToken, ctrl.signal));
+        streamApiChat(provider, apiKey as string, history, context || undefined, onToken, ctrl.signal, (s) => { streamStats = s; }));
+      patchStreamMeta(loadApiConfig()[provider].model, streamStats, genStartedAt);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setMessages([...history, {
         ...fallback,
         kind: "chat",
         ...fallbackExtras,
+        meta: makeMeta("本地回退"),
         text: `请求失败（${msg}），已回退模拟。\n\n${fallback.text}`,
       }]);
     } finally {
@@ -966,6 +996,9 @@ const lastUserQuery = (beforeIdx: number) => {
                       <div className="dim" style={{ marginTop: 6 }}>
                         保险库已锁定，密码明文未参与检索；到「保险库」解锁后可搜索密码内容。
                       </div>
+                    )}
+                    {m.role === "assistant" && formatGenMeta(m.meta) && (
+                      <div className="msg-meta">{formatGenMeta(m.meta)}</div>
                     )}
                     {m.role === "assistant" && !(streamActive && i === messages.length - 1) && (
                       <MsgActions

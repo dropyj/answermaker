@@ -7,7 +7,26 @@
 // 核心字段另有列存（chat_sessions / chat_messages，见 db.rs），data 列
 // 存的仍是这份 JSON。
 
-import type { ChatMessage, ChatSessionRecord } from "./types";
+import type { ChatMessage, ChatSessionRecord, GenMeta } from "./types";
+
+/**
+ * 生成信息小字（优化项4）：把 GenMeta 格式化为「模型 · 耗时 · 速度」一行。
+ * 缺失项省略；速度缺失但有 token 数时展示 token 数；全缺回空串（UI 不渲染）。
+ */
+export function formatGenMeta(meta: GenMeta | undefined): string {
+  if (!meta) return "";
+  const parts: string[] = [];
+  if (meta.model && meta.model.trim()) parts.push(meta.model.trim());
+  if (typeof meta.durationMs === "number" && meta.durationMs > 0) {
+    parts.push(`${(meta.durationMs / 1000).toFixed(1)}s`);
+  }
+  if (typeof meta.tokPerSec === "number" && meta.tokPerSec > 0) {
+    parts.push(`${Math.round(meta.tokPerSec)} tok/s`);
+  } else if (typeof meta.tokens === "number" && meta.tokens > 0) {
+    parts.push(`${meta.tokens} tokens`);
+  }
+  return parts.join(" · ");
+}
 
 /** 会话标题：首条用户消息压平空白后取前 30 字；空文本回「未命名会话」。 */
 export function sessionTitle(firstUserText: string): string {

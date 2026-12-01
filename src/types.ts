@@ -276,9 +276,18 @@ export interface CreatedItemRef {
   when?: string;
 }
 
+/** 生成信息（优化项4）：回复由哪个模型、耗时多久、生成速度；缺失项展示时省略。 */
+export interface GenMeta {
+  model: string; // 模型标识（如 qwen2.5:3b / gpt-4o-mini / 本地检索）
+  durationMs: number; // 从发送到落字的耗时（毫秒）
+  tokens?: number; // 生成 token 数（流式末帧/usage 提供时才有）
+  tokPerSec?: number; // 生成速度（token/秒）
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
+  meta?: GenMeta; // 生成信息小字（优化项4），随消息 JSON 落盘
   sources?: string[];
   hits?: SearchHit[];
   vaultHits?: VaultHit[];
