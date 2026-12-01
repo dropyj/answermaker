@@ -6,11 +6,17 @@ import { touchLastUsed, type VaultEnv } from "../crypto";
 import { vaultRef } from "../types";
 import { call } from "../bridge";
 import {
-  addVaultItem, auditNoPlaintext, clearLegacyItems, decryptVaultItem, deleteVaultItem,
+  addVaultItem, auditNoPlaintext, clearLegacyItems, decryptAllItems, decryptVaultItem, deleteVaultItem,
   hasVaultMeta, isUnlocked, listEncItems, lockVault, migrateLegacyItems, readLegacyItems,
   setupMasterPassword, unlockVault, updateVaultItemMeta, type EncVaultItem,
 } from "../crypto";
 import { parseVaultCandidates, type CandidateConfidence, type VaultCandidate } from "../vaultParse";
+import { analyzeVaultHealth, type VaultFinding } from "../vaultHealth";
+
+const FINDING_LEVEL_LABEL: Record<VaultFinding["level"], string> = { high: "高风险", medium: "中风险", low: "低风险" };
+const FINDING_KIND_LABEL: Record<VaultFinding["kind"], string> = {
+  duplicate: "同值复用", weak: "弱口令", expired: "已过期", expiring: "临近到期", empty: "空值", placeholder: "占位符",
+};
 
 const TYPES: VaultType[] = ["ssh key", "api key", "account", "token", "certificate", "file"];
 
@@ -67,6 +73,8 @@ export default function Vault({
   const [scanned, setScanned] = useState("");
   const [parseText, setParseText] = useState("");
   const [parseMsg, setParseMsg] = useState("");
+  const [healthFindings, setHealthFindings] = useState<VaultFinding[] | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editKey, setEditKey] = useState("");
   const [editType, setEditType] = useState<VaultType>("api key");
@@ -133,7 +141,20 @@ export default function Vault({
     } catch (e) { setError(e instanceof Error ? e.message : "解锁失败"); }
   };
 
-  const doLock = () => { lockVault(); setUnlocked(false); setNotice("已锁定，会话密钥已从内存清除。"); };
+  const doLock = () => { lockVault(); setUnlocked(false); setHealthFindings(null); setNotice("已锁定，会话密钥已从内存清除。"); };
+
+  /** 健康检查（优化项6）：手动触发，解密仅在内存中进行，结果不落盘。 */
+  const runHealth = async () => {
+    setError(""); setHealthBusy(true);
+    try {
+      const plain = await decryptAllItems();
+      setHealthFindings(analyzeVaultHealth(plain.map((p) => ({
+        key: p.key, type: p.type, value: p.value, account: p.account, expiresAt: p.expiresAt,
+      }))));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "健康检查失败");
+    } finally { setHealthBusy(false); }
+  };
 
   const doMigrate = async () => {
     setError("");
@@ -354,6 +375,35 @@ export default function Vault({
             <input type="checkbox" checked={autoLock} onChange={(e) => changeAutoLock(e.target.checked)} />
             <span>闲置 5 分钟自动锁定（默认开）</span>
           </label>
+        </div>
+      )}
+      {hasMeta && (
+        <div className="card">
+          <h3>健康检查</h3>
+          {!unlocked ? (
+            <p className="hint">解锁保险库后可运行：检查同值复用、弱口令、已过期/临近到期与空值/占位符。检查只在内存中进行，结果不落盘，报告只含条目名、不含明文。</p>
+          ) : (
+            <>
+              <div className="row">
+                <button disabled={healthBusy} onClick={() => void runHealth()}>{healthBusy ? "检查中…" : "开始检查"}</button>
+                {healthFindings !== null && <span className="dim">共 {healthFindings.length} 项问题</span>}
+              </div>
+              {healthFindings !== null && healthFindings.length === 0 && (
+                <p className="notice">未发现问题：无同值复用、弱口令、过期或占位符。</p>
+              )}
+              {healthFindings !== null && healthFindings.length > 0 && (
+                <ul className="list">
+                  {healthFindings.map((f, i) => (
+                    <li key={i} className="card">
+                      <div><strong>{f.key}</strong> <span className="badge">{FINDING_LEVEL_LABEL[f.level]}</span> <span className="dim">{FINDING_KIND_LABEL[f.kind]}</span></div>
+                      <div>{f.message}</div>
+                      <div className="dim">建议：{f.suggestion}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
         </div>
       )}
 
