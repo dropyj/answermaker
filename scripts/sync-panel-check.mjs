@@ -116,6 +116,59 @@ try {
   check("清除后读不到", ss.loadRememberedPass("local", st) === null);
   ss.saveRememberedPass("", "pw", st);
   check("空账号不保存", ss.loadRememberedPass("", st) === null);
+
+  // —— 聊天记录纳入同步开关（优化项8） ——
+  const syncMod = await import(pathToFileURL(bundlePath).href);
+  {
+    const store = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    check("includeChats 默认关", syncMod.loadIncludeChats() === false);
+    syncMod.saveIncludeChats(true);
+    check("includeChats 开后读回 true 且键名固定",
+      syncMod.loadIncludeChats() === true && syncMod.INCLUDE_CHATS_KEY === "am_sync_include_chats");
+    syncMod.saveIncludeChats(false);
+    check("includeChats 关后读回 false", syncMod.loadIncludeChats() === false);
+
+    const basePayload = {
+      version: 1, deviceId: "dev-1", deviceName: "设备-A", exportedAt: 1700000000000,
+      vault: null, projects: [], links: [], systems: [], notes: [], todos: [], events: [], accounts: [],
+    };
+    const chatRec = {
+      id: "s1", title: "会话一", createdAt: 100, updatedAt: 200, model: "ollama", mode: "chat",
+      messages: [{ role: "user", text: "你好" }, { role: "assistant", text: "你好！" }],
+    };
+    const offPkg = JSON.parse(await syncMod.buildSyncPackage(basePayload, "pass-123456"));
+    check("开关关：包头 counts 不含 chats", !("chats" in (offPkg.counts ?? {})));
+    const offPayload = await syncMod.openSyncPackage(JSON.stringify(offPkg), "pass-123456");
+    check("开关关：payload 无 chats 字段（旧包形状）", offPayload.chats === undefined);
+
+    const onPayload = await syncMod.openSyncPackage(
+      await syncMod.buildSyncPackage({ ...basePayload, chats: [chatRec] }, "pass-123456"), "pass-123456");
+    check("开关开：chats 随包往返保真",
+      Array.isArray(onPayload.chats) && onPayload.chats.length === 1 &&
+      onPayload.chats[0].id === "s1" && onPayload.chats[0].messages.length === 2);
+    const onPkg = JSON.parse(await syncMod.buildSyncPackage({ ...basePayload, chats: [chatRec] }, "pass-123456"));
+    check("开关开：包头 counts 含 chats=1", onPkg.counts?.chats === 1);
+
+    // 合并语义：同 id 新者胜、不重复追加（mergeById 与 App 合并同一实现）
+    const localChats = [chatRec, { ...chatRec, id: "s2", title: "本地独有", updatedAt: 50 }];
+    const incomingChats = [
+      { ...chatRec, title: "远端较新", updatedAt: 300 },
+      { ...chatRec, id: "s3", title: "远端新增", updatedAt: 10 },
+    ];
+    const merged = syncMod.mergeById(localChats, incomingChats);
+    check("聊天合并：去重 + 新者胜 + 本地独有保留",
+      merged.merged.length === 3 && merged.added === 1 && merged.updated === 1 &&
+      merged.merged.find((c) => c.id === "s1")?.title === "远端较新" &&
+      merged.merged.some((c) => c.id === "s2"));
+    const older = syncMod.mergeById([{ ...chatRec, title: "本地较新", updatedAt: 500 }], [chatRec]);
+    check("聊天合并：远端较旧不覆盖本地", older.updated === 0 && older.merged[0].title === "本地较新");
+    delete globalThis.localStorage;
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

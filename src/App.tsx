@@ -503,6 +503,15 @@ export default function App() {
     apply("待办", todos, payload.todos, setTodos);
     apply("日程", events, payload.events, setEvents);
     apply("账号", accounts, payload.accounts, setAccounts);
+    // 优化项8：聊天记录合并（仅当包内带 chats 时；旧包无此字段则完全不动现有会话）
+    if (payload.chats && payload.chats.length) {
+      const r = mergeById(chatSessionsRef.current, payload.chats);
+      const next = sortSessions(r.merged);
+      chatSessionsRef.current = next;
+      setChatSessions(next);
+      void saveChatsDb(next).catch(() => {});
+      parts.push(`聊天记录 新增 ${r.added}/更新 ${r.updated}${r.conflicts ? `（冲突 ${r.conflicts}，已保留较新）` : ""}`);
+    }
     if (payload.vault === null) parts.push("保险库：来源设备导出时未解锁，未包含");
     else if (!isUnlocked()) parts.push(`保险库：本机未解锁，跳过 ${payload.vault.length} 条（解锁后重新导入即可）`);
     else {
@@ -964,7 +973,7 @@ const lastUserQuery = (beforeIdx: number) => {
         {section === "projects" && <Projects projects={projects} setProjects={setProjects} links={links} setLinks={setLinks} docs={docs} files={files} systems={systems} notes={notes} todos={todos} go={go} />}
         {section === "tasks" && <Tasks notes={notes} setNotes={setNotes} todos={todos} setTodos={setTodos} events={events} setEvents={setEvents} projects={projects} focusId={focusId} />}
         {section === "mcp" && <Mcp />}
-        {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} onOpenOnboarding={() => setOnboardingOpen(true)} />}
+        {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts, chats: chatSessions }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} onOpenOnboarding={() => setOnboardingOpen(true)} />}
         {section === "chat" && (
           <div className="chatwrap">
             <div className="chatmain">

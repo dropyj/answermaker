@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { documentDir } from "@tauri-apps/api/path";
-import type { Account, CalEvent, Note, Project, ProjectLink, SystemEntry, Todo } from "../types";
+import type { Account, CalEvent, ChatSessionRecord, Note, Project, ProjectLink, SystemEntry, Todo } from "../types";
 import { call, isTauri } from "../bridge";
 import { decryptAllItems, isUnlocked } from "../crypto";
 import {
   buildSyncPackage, changePassword, checkServerHealth, checkSyncPassphrase, createInvite, fetchMe, formatBytes, getDevice, listInvites, listServerPackages, listSessions,
-  loadSyncSettings, login, logout, openSyncPackage, pullFromServer, pullVersionFromServer, pushToServer, register, revokeSession,
-  saveSyncSettings, setDeviceName, setSyncPassphrase, suggestedSyncFolder, SYNC_FILENAME, syncPackagePath, SyncServerError,
+  loadIncludeChats, loadSyncSettings, login, logout, openSyncPackage, pullFromServer, pullVersionFromServer, pushToServer, register, revokeSession,
+  saveIncludeChats, saveSyncSettings, setDeviceName, setSyncPassphrase, suggestedSyncFolder, SYNC_FILENAME, syncPackagePath, SyncServerError,
   type InviteInfo, type ServerPackageInfo, type ServerSessionInfo, type SyncChannel, type SyncPayload, type SyncSettings,
 } from "../sync";
 import {
@@ -19,9 +19,11 @@ import {
 /** Rust file_info 命令的返回（路径不存在时 exists=false，不抛错）。 */
 interface FileInfoResult { exists: boolean; isDir: boolean; sizeBytes: number | null; modifiedAt: number | null }
 
-/** 数据签名（项6）：同步负载七类数据的长度 + 内容哈希；与上次同步签名不一致即视为本地有未同步变更。 */
-function dataSignature(d: SyncData): string {
-  const parts = [d.projects, d.systems, d.notes, d.todos, d.events, d.accounts, d.links];
+/** 数据签名（项6）：同步负载数据的长度 + 内容哈希；与上次同步签名不一致即视为本地有未同步变更。
+ * 聊天记录仅在开启同步开关时计入签名（优化项8），关时签名口径与此前完全一致。 */
+function dataSignature(d: SyncData, includeChats = false): string {
+  const parts: unknown[] = [d.projects, d.systems, d.notes, d.todos, d.events, d.accounts, d.links];
+  if (includeChats) parts.push(d.chats ?? []);
   let h = 5381;
   let len = 0;
   for (const p of parts) {
@@ -40,6 +42,7 @@ export interface SyncData {
   todos: Todo[];
   events: CalEvent[];
   accounts: Account[];
+  chats?: ChatSessionRecord[]; // 优化项8：开启聊天记录同步时由 App 传入
 }
 
 /** 设置页「跨设备同步」区：零知识加密同步包 + 三类通道（文件夹 / 同步盘 / 服务器端点，均已实现）。 */
@@ -158,10 +161,17 @@ export default function SyncPanel({ data, onMerge }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.rememberPass, settings.accountEmail, settings.sessionToken, settings.serverToken]);
 
+  // 聊天记录纳入同步（优化项8）：独立开关，默认关；开启后 payload 附带全部会话
+  const [includeChats, setIncludeChats] = useState<boolean>(() => loadIncludeChats());
+  const toggleIncludeChats = (on: boolean) => {
+    setIncludeChats(on);
+    saveIncludeChats(on);
+  };
+
   // 自动同步 + 冲突提示（项6）
   const [autoMsg, setAutoMsg] = useState("");
   const [remoteNotice, setRemoteNotice] = useState<null | { kind: "pull" | "conflict"; version: number; updatedAt: string; deviceName: string; localChangeAt: number }>(null);
-  const sig = dataSignature(data);
+  const sig = dataSignature(data, includeChats);
   const sigRef = useRef(sig);
   sigRef.current = sig;
   const adoptSigRef = useRef(false); // 拉取合并后，把合并结果的签名采纳为已同步基线
@@ -336,6 +346,8 @@ export default function SyncPanel({ data, onMerge }: {
     todos: data.todos,
     events: data.events,
     accounts: data.accounts,
+    // 优化项8：开关关时不带 chats 字段（与旧行为完全一致）；开时附带全部会话
+    ...(includeChats ? { chats: data.chats ?? [] } : {}),
   });
 
   const download = (text: string) => {
@@ -635,6 +647,12 @@ export default function SyncPanel({ data, onMerge }: {
             <option value="sync-drive">通道：同步盘 / Git 文件夹（同一机制，选网盘/Git 目录即可）</option>
             <option value="server">通道：自托管服务器端点（已实现）</option>
           </select>
+          <div className="row">
+            <label>
+              <input type="checkbox" checked={includeChats} onChange={(e) => toggleIncludeChats(e.target.checked)} /> 同步聊天记录
+            </label>
+            <span className="dim">默认关。开启后全部聊天会话（含消息正文）会经同一零知识加密通道一起同步，同步包会明显变大；导入时按会话 id + 更新时间合并（新者胜）。旧同步包不含聊天记录，导入不会影响现有会话。</span>
+          </div>
           {settings.channel !== "server" && (
           <div>
             <strong>本地同步文件夹</strong>

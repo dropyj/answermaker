@@ -1,4 +1,4 @@
-import type { Account, CalEvent, Note, Project, ProjectLink, SystemEntry, Todo, VaultItem } from "./types";
+import type { Account, CalEvent, ChatSessionRecord, Note, Project, ProjectLink, SystemEntry, Todo, VaultItem } from "./types";
 import { PBKDF2_ITERATIONS, type VaultEnv } from "./crypto";
 import { uid } from "./types";
 
@@ -51,6 +51,15 @@ export interface DeviceIdentity { id: string; name: string }
 
 const SETTINGS_KEY = "am_sync_settings";
 const DEVICE_KEY = "am_device";
+/** 聊天记录纳入同步开关（优化项8）：独立键，默认关；开启后同步包附带全部会话。 */
+export const INCLUDE_CHATS_KEY = "am_sync_include_chats";
+
+export function loadIncludeChats(): boolean {
+  try { return localStorage.getItem(INCLUDE_CHATS_KEY) === "1"; } catch { return false; }
+}
+export function saveIncludeChats(v: boolean) {
+  try { localStorage.setItem(INCLUDE_CHATS_KEY, v ? "1" : "0"); } catch { /* ignore */ }
+}
 const VERIFY_TEXT = "answermaker-sync-verifier-v1";
 export const SYNC_FILENAME = "AnswerMaker-sync.amsync";
 
@@ -156,6 +165,8 @@ export interface SyncPayload {
   todos: Todo[];
   events: CalEvent[];
   accounts: Account[];
+  /** 优化项8：仅当用户开启「同步聊天记录」时附带；旧包无此字段，导入时不动现有会话。 */
+  chats?: ChatSessionRecord[];
 }
 
 export interface AmSyncFile {
@@ -186,6 +197,7 @@ export async function buildSyncPackage(payload: SyncPayload, passphrase: string)
       notes: payload.notes.length,
       todos: payload.todos.length,
       events: payload.events.length,
+      ...(payload.chats ? { chats: payload.chats.length } : {}),
     },
     salt: b64(salt),
     iv: blob.iv,
