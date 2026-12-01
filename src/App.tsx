@@ -24,6 +24,7 @@ import { MODELS, MODES, mockReply, ollamaChatStream, ragFallbackReply, retrieveA
 import { StreamPartialError } from "./streaming";
 import { resolveApiKey, streamApiChat, type ApiProviderId } from "./apiProviders";
 import { renderMarkdown } from "./markdown";
+import { useThemePref, watchSystemTheme, type ThemePref } from "./theme";
 import { MessageRefs } from "./modules/MessageRefs";
 import { searchVault } from "./modules/vaultSearch";
 import { searchFiles } from "./files";
@@ -56,6 +57,9 @@ const NAV: { id: Section; label: string; icon: string }[] = [
 ];
 
 const KIND_LABEL: Record<ChatMode, string> = { chat: "聊天", rag: "RAG", search: "搜索" };
+
+const THEME_LABEL: Record<ThemePref, string> = { system: "跟随系统", light: "浅色", dark: "暗色" };
+const THEME_CYCLE: ThemePref[] = ["system", "light", "dark"];
 
 const WELCOME_MESSAGE: ChatMessage = {
   role: "assistant", kind: "chat",
@@ -145,6 +149,14 @@ function normalizeDocs(raw: KnowledgeDoc[]): KnowledgeDoc[] {
 }
 
 export default function App() {
+  // 主题（界面批·项1）：偏好存 am_theme，实际主题写 <html data-theme>；
+  // system 时跟随操作系统深浅色实时切换（index.html 内联脚本负责首帧防闪烁）。
+  const [themePref, setThemePref] = useThemePref();
+  useEffect(() => watchSystemTheme(), []);
+  const cycleTheme = () => {
+    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(themePref) + 1) % THEME_CYCLE.length];
+    setThemePref(next);
+  };
   const [section, setSection] = useState<Section>("chat");
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -787,6 +799,10 @@ export default function App() {
             <span>{n.label}</span>
           </button>
         ))}
+        <button className="nav" onClick={cycleTheme} title={`主题：${THEME_LABEL[themePref]}（点击循环切换：跟随系统 → 浅色 → 暗色）`}>
+          <i className="fa-solid fa-circle-half-stroke" aria-hidden="true" />
+          <span>主题 · {THEME_LABEL[themePref]}</span>
+        </button>
         <div className="sidefoot">V0.2 · PRD V1.1 基线<br />Windows P0 / Mac P1</div>
       </aside>
       <main className={section === "chat" ? "main chat-main" : "main"}>

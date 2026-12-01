@@ -5,6 +5,20 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AnswerMaker</title>
+    <script>
+      // 防首帧闪烁：在 CSS/JS 加载前先按主题偏好定 <html data-theme>。
+      // 逻辑与 src/theme.ts 的 resolveTheme 一致（key 同为 am_theme），两处需同步修改。
+      (function () {
+        try {
+          var pref = localStorage.getItem("am_theme");
+          var dark = pref === "dark" ||
+            (pref !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+        } catch (e) {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

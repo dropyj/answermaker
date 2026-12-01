@@ -523,6 +523,12 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 - 回复展示（Markdown + 停止生成 + 滚动跟随）：assistant 正文经 `src/markdown.ts` 渲染（marked 解析 → DOMPurify 消毒后注入；链接统一补 `target="_blank" rel="noopener noreferrer"`，与 HitCard 打开来源口径一致；用户消息保持纯文本）。流式半成品容错：marked 按 EOF 自然收尾，另对渲染副本在代码围栏为奇数时临时补闭合（不改原文）。流式中的尾部消息带 CSS 闪烁块光标。停止生成：`ollamaChatStream`/`streamApiChat` 接受可选外部 `AbortSignal`，经 `streaming.linkExternalAbort` 与内部超时合并，任一触发即中断；用户停止抛 `StreamPartialError(stopped=true)`，尾注「（已停止生成）」且已生成部分照常保留落盘；非流式回退路径（ollamaChat/Agent/mock）不提供停止。滚动改为「贴底才跟随」（距底 < 80px 判定）：流式增量仅在贴底时拉底，用户上翻后出现「回到底部」圆钮恢复跟随，发送新消息强制恢复贴底。自查 `npm run md:check`（渲染结构/半成品容错/消毒剥离）。
 - 参考来源收纳（`src/modules/MessageRefs.tsx`，HitCard 及高亮辅助自 App.tsx 迁入、交互未改）：每条 assistant 消息的文档片段/文件/保险库/系统四类命中与来源文档名合并为可折叠的「参考来源」区，标题行带分类计数摘要（按总数计）；默认展开规则 `refsDefaultOpen`：`kind==="search"` 默认展开（命中即答案本体），其余默认收起，总数为 0 不渲染；展开状态按消息独立、组件内保存，历史恢复后按同一规则取默认。展开区按系统/文件/保险库/文档片段分组渲染原卡片，来源 badges 置于展开区顶部；createdItems 与保险库锁定提示不收纳、保持原位置。文档片段组带 Top-N 收束：组标题行右侧下拉（Top 1 / Top 3 / Top 5 / 全部，`topOptions` 按总数裁剪——只保留小于总数的档位并恒加「全部」，总数 ≤ 1 不显示），默认 Top 1（hits 已按综合分排序、按原顺序截断），按消息独立不落盘、历史恢复回默认；组标题区分「共 N 条 · 展示 M 条」（M<N 时）。其余三组整组展示。自查并入 `npm run md:check`（refsDefaultOpen / topOptions / defaultTopN 断言）。
 
+## 暗色模式（界面批·项1，已落地）
+
+- 主题偏好（`src/theme.ts`）：`system | light | dark`，存 localStorage `am_theme`（默认 system）；纯函数 `resolveTheme(pref, systemDark)` 计算实际主题，写入 `<html data-theme>`；system 时经 `watchSystemTheme` 监听 `matchMedia("(prefers-color-scheme: dark)")` 实时切换。入口两处：侧栏底部主题按钮（循环 system → light → dark，title 显示当前态）与设置页「外观」三选一单选，共用 `useThemePref`（广播 `am:theme-changed` 同步）。防闪烁：index.html 头部内联脚本在 CSS 加载前按同一逻辑（key 同为 am_theme）先定 data-theme，两处修改需同步（脚本内已注释）。
+- 样式收敛（styles.css）：核心表面色收敛到变量（--bg/--surface/--surface-2/--border/--border-soft/--border-strong/--text/--text-2/--hint/--muted/--code-bg/--overlay，浅色值即原硬编码值），`:root[data-theme="dark"]` 给整套暗色值（含 accent 提亮与 color-scheme: dark）；顶栏/侧栏、聊天区与 Markdown（.msg .md 的 pre/code/表格/引用）、卡片、弹窗、同步面板、设置区、命中卡片均走变量。语义 pastel（错误/警告/成功底色、vault-hit、stop 按钮、徽标变体、命中高亮 mark、滚动条）不走表面变量，暗色下以 `[data-theme="dark"]` 覆盖块逐项压暗。少数零散硬编码保留：阴影 rgba(31,45,90,…)、命令面板（设计上恒为深色面板，--panel 回退值）、焦点描边 #a99cf7/#b9b0fa、占位符灰 #a7aec1、品牌渐变 #a78bfa 等，两主题下均可读。
+- 自查 `npm run theme:check`：resolveTheme 四组合、偏好读取容错、styles.css 暗色核心变量齐全、index.html 内联脚本关键字与顺序断言。
+
 ## 安装包与自动更新（项4，已落地代码侧）
 
 - bundle.resources 打包 server/ 与 cli/；mcp.rs 路径候选打包内优先、开发回退；数据目录可写探测，安装目录只读时回退 %APPDATA%/AnswerMaker/mcp-data 并以 ANSWERMAKER_DATA_DIR 注入服务端进程。

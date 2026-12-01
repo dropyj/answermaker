@@ -11,6 +11,7 @@ const fmtTime = (iso?: string | null) => {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 };
 
+import { useThemePref, type ThemePref } from "../theme";
 import SyncPanel, { type SyncData } from "./SyncPanel";
 import AccountsPanel from "./AccountsPanel";
 import FeedbackPanel from "./FeedbackPanel";
@@ -21,6 +22,12 @@ import CollapsibleSection from "../components/CollapsibleSection";
 import type { Account, FileEntry, KnowledgeDoc } from "../types";
 import type { Dispatch, SetStateAction } from "react";
 import type { SyncPayload } from "../sync";
+
+const THEME_OPTIONS: { id: ThemePref; label: string }[] = [
+  { id: "system", label: "跟随系统" },
+  { id: "light", label: "浅色" },
+  { id: "dark", label: "暗色" },
+];
 
 export default function Settings({ syncData, onSyncMerge, accountsData, feedbackDocs }: {
   syncData?: SyncData;
@@ -36,6 +43,7 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
   };
 } = {}) {
   const tauri = isTauri();
+  const [themePref, setThemePref] = useThemePref();
   const [auth, setAuth] = useState<PopoAuthStatus | null>(null);
   const [checked, setChecked] = useState(false);
   const [message, setMessage] = useState("");
@@ -240,6 +248,21 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
   return (
     <div className="panel">
       <h2>设置 Settings</h2>
+
+      <h3>外观</h3>
+      <div className="card">
+        <div>主题</div>
+        <div className="row" style={{ margin: 0 }}>
+          {THEME_OPTIONS.map((o) => (
+            <label key={o.id} style={{ display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+              <input type="radio" name="am-theme" checked={themePref === o.id} onChange={() => setThemePref(o.id)} />
+              {o.label}
+            </label>
+          ))}
+        </div>
+        <div className="dim">即时生效并保存在本机（am_theme）；「跟随系统」随操作系统深浅色实时切换。侧栏底部也可快捷切换。</div>
+      </div>
+
       {accountsData && <AccountsPanel {...accountsData} />}
       {syncData && onSyncMerge && <SyncPanel data={syncData} onMerge={onSyncMerge} />}
       <FeedbackPanel docs={feedbackDocs ?? accountsData?.docs ?? []} />
