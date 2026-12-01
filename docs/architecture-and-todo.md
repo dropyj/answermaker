@@ -362,10 +362,10 @@ am audit tail [n]
 2. **MCP 密钥取用审计**：✅ V0.3 已落地：服务端 append-only 写 `server/data/audit.log`（JSONL：ts/client/event/tool/ref/purpose/result），覆盖鉴权失败、工具调用、密钥申请/状态查询/释放；应用授权/拒绝经 Rust 回写同一日志；MCP 面板有最近 20 条只读列表，CLI 有 `audit tail`；绝不记录 Token 值与密钥明文。
 3. **多 Token / 按客户端授权与撤销**：✅ V0.3 已落地：`server/data/tokens.json` 多客户端存储（{id,name,token,createdAt,lastUsedAt,revoked}），旧 env / mcp-token.txt 兼容为 default 客户端；服务端按文件 mtime 热加载，撤销即时生效、lastUsedAt 60 秒节流落盘；CLI `token list|add|revoke` 与 MCP 面板均可管理，Token 只在新增时完整显示一次。
 4. **临时文件安全加固**：Windows ACL 收紧、应用/服务退出清理、崩溃残留扫描；可选「一次性读取即删除」。
-5. **CSP 与 MCP 暴露面**：MCP 暴露面 ✅ V0.3 已落地：默认只监听 127.0.0.1；局域网模式显式开启（`ANSWERMAKER_MCP_LAN=1` / `ANSWERMAKER_MCP_HOST` / 面板开关，开启时启动日志与面板有风险提示）；本机模式 CORS 仅允许 127.0.0.1/localhost 来源，局域网模式保留 *。剩余：Tauri CSP 仍为 null，不在本批范围。
+5. **CSP 与 MCP 暴露面**：MCP 暴露面 ✅ V0.3 已落地：默认只监听 127.0.0.1；局域网模式显式开启（`ANSWERMAKER_MCP_LAN=1` / `ANSWERMAKER_MCP_HOST` / 面板开关，开启时启动日志与面板有风险提示）；本机模式 CORS 仅允许 127.0.0.1/localhost 来源，局域网模式保留 *。Tauri CSP ✅ 优化项9 已落地（最小策略 + devCsp，见「优化清单第二批」项9节）；**剩余：CSP 真机回归**——需在真实 Tauri 窗口逐项验证语义模型下载（HF/镜像/CDN）、Ollama 聊天与模型拉取、在线 API 流式、同步推送/拉取、更新检查、主题防闪烁脚本加载，任一被拦需按实际域名精确放宽 connect-src；自定义下载源/自定义同步端点的域名不在白名单内（已知边界）。
 6. **崩溃场景的 MCP 回收**：当前仅正常退出时按勾选停止；强杀/崩溃会留下服务进程，需 Job Object（Windows）或父进程看护。
 7. **打包可用性**：`server/` 与 Node 运行时未随安装包分发；需 resources/sidecar 打包或内置服务，并在缺 Node 时给出可用方案。
-8. **数据库运维**：schema 版本迁移、备份/恢复/导出 UI、损坏检测与恢复提示。
+8. **数据库运维**：备份/恢复 UI ✅ 优化项10 已落地（一键 .ambak 整包备份/恢复，见「优化清单第二批」项10节）；剩余：schema 版本迁移、损坏检测与恢复提示。
 
 ### P1 — 功能
 
@@ -514,7 +514,7 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 - 存储：桌面端 SQLite 新表 `chat_sessions`（id/title/created_at/updated_at/model/mode）与 `chat_messages`（session_id/idx/role/kind/text/created_at + `data` 列）。核心字段列存供列表/搜索，消息完整 JSON 存 `data` 保真恢复（命中卡片等附加字段都在里面——取舍：不为每个附加字段建列）；消息本身无独立时间戳，`created_at` 记会话创建时间（近似，仅供排序/排查）。命令 `db_save_chats`（整表替换，照 `db_save_feedback` 模式）。浏览器回退 localStorage `am_chats`（db.ts KEYS 同步扩展，快照含 `chats`）。
 - 行为：会话 id 在首次发送时生成，标题取首条用户消息前 30 字（`src/chats.ts` 纯函数）；消息变化后防抖 800ms 落盘（流式增量合并保存）；启动恢复最近一次会话（按 updatedAt 倒序第一条）；仅 `send()` 产生的变更触发落盘，恢复/打开历史本身不重写 updatedAt。
 - UI：聊天区右侧轮次栏加「新建对话」（归档当前、开新会话）与「历史会话」面板：列表含标题/时间/轮数/模型，支持按标题或消息内容关键词搜索过滤（`filterChatSessions`）、点开恢复（连同模型/模式）、删除单条（二次确认）。
-- **同步包（.amsync）不纳入聊天记录**：避免同步包随对话增长膨胀、且聊天内容多为临时问答；后续如需跨设备续聊再单独评估增量同步。
+- **同步包（.amsync）默认不纳入聊天记录**：避免同步包随对话增长膨胀、且聊天内容多为临时问答；优化项8 起提供可选开关（同步面板「同步聊天记录」，默认关），开启后整会话随包同步并按 id+updatedAt 合并，见「优化清单第二批」项8节。
 - 自查：`npm run chats:check`（标题截断/搜索过滤/序列化往返与容错/合并排序）。Rust 新命令 `db_save_chats` 与建表语句仅源码级审查，**列入待用户 Windows cargo check 清单**。
 
 ## 聊天流式输出（优化项1，已落地）
@@ -525,9 +525,9 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 
 ## 暗色模式（界面批·项1，已落地）
 
-- 主题偏好（`src/theme.ts`）：`system | light | dark`，存 localStorage `am_theme`（默认 system）；纯函数 `resolveTheme(pref, systemDark)` 计算实际主题，写入 `<html data-theme>`；system 时经 `watchSystemTheme` 监听 `matchMedia("(prefers-color-scheme: dark)")` 实时切换。入口两处：侧栏底部主题按钮（循环 system → light → dark，title 显示当前态）与设置页「外观」三选一单选，共用 `useThemePref`（广播 `am:theme-changed` 同步）。防闪烁：index.html 头部内联脚本在 CSS 加载前按同一逻辑（key 同为 am_theme）先定 data-theme，两处修改需同步（脚本内已注释）。
+- 主题偏好（`src/theme.ts`）：`system | light | dark`，存 localStorage `am_theme`（默认 system）；纯函数 `resolveTheme(pref, systemDark)` 计算实际主题，写入 `<html data-theme>`；system 时经 `watchSystemTheme` 监听 `matchMedia("(prefers-color-scheme: dark)")` 实时切换。入口两处：侧栏底部主题按钮（循环 system → light → dark，title 显示当前态）与设置页「外观」三选一单选，共用 `useThemePref`（广播 `am:theme-changed` 同步）。防闪烁：主题脚本在 CSS 加载前按同一逻辑（key 同为 am_theme）先定 data-theme；该脚本原内联于 index.html，优化项9（CSP）起外置为 `public/theme-init.js`，与 theme.ts 两处修改需同步（文件头已注释）。
 - 样式收敛（styles.css）：核心表面色收敛到变量（--bg/--surface/--surface-2/--border/--border-soft/--border-strong/--text/--text-2/--hint/--muted/--code-bg/--overlay，浅色值即原硬编码值），`:root[data-theme="dark"]` 给整套暗色值（含 accent 提亮与 color-scheme: dark）；顶栏/侧栏、聊天区与 Markdown（.msg .md 的 pre/code/表格/引用）、卡片、弹窗、同步面板、设置区、命中卡片均走变量。语义 pastel（错误/警告/成功底色、vault-hit、stop 按钮、徽标变体、命中高亮 mark、滚动条）不走表面变量，暗色下以 `[data-theme="dark"]` 覆盖块逐项压暗。少数零散硬编码保留：阴影 rgba(31,45,90,…)、命令面板（设计上恒为深色面板，--panel 回退值）、焦点描边 #a99cf7/#b9b0fa、占位符灰 #a7aec1、品牌渐变 #a78bfa 等，两主题下均可读。
-- 自查 `npm run theme:check`：resolveTheme 四组合、偏好读取容错、styles.css 暗色核心变量齐全、index.html 内联脚本关键字与顺序断言。
+- 自查 `npm run theme:check`：resolveTheme 四组合、偏好读取容错、styles.css 暗色核心变量齐全、index.html 引用外置 theme-init.js 的顺序断言（项9 后由内联断言适配为外置脚本断言）。
 
 ## 回复操作条（界面批·项2，已落地）
 
@@ -541,6 +541,64 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 - ① 主密码：已初始化（hasVaultMeta）显示已设置状态（附当前是否解锁）直接下一步；未设置时内嵌表单（密码 + 确认，至少 8 位、两次一致，与保险库页同一校验口径），调用 `crypto.setupMasterPassword` 既有函数完成设置与解锁，不另写加密。
 - ② 聊天模型：进入本步时经 `ollamaModels.fetchInstalled` 探测 Ollama 与已装模型，已装时给下拉选择、选择即 `setChatModel` 落既有 `am_chat_model` 并广播同步聊天区；服务不可用/无模型时如实提示可跳过、稍后配在线 API 或在设置页下载，本步不阻塞。
 - ③ 同步：只读 `loadSyncSettings()` 的登录态（sessionToken/accountEmail），已登录显示账号，未登录给「去设置页登录」按钮（关闭向导并跳设置页），不新写登录逻辑。④ 完成页汇总三步状态（已设置/未设置、当前模型、同步登录态）与补做入口说明，「开始使用」关闭。
+
+## 优化清单第二批（项4–11）与两项界面修复（已落地）
+
+### 生成信息小字（项4）
+
+- `ChatMessage.meta?: GenMeta { model, durationMs, tokens?, tokPerSec? }`（types.ts），随消息 JSON 落盘、恢复后照常显示。数据来源：Ollama 流末帧 `eval_count`/`eval_duration`（`streaming.ollamaStreamStats` 回收，tok/s = count/(duration/1e9)）；OpenAI 请求带 `stream_options.include_usage` 取末帧 usage 的 completion_tokens，Anthropic 取 `message_delta` 的 usage.output_tokens，两家速度按流全程耗时折算（`streamApiChat`/`consumeSseStream` 的 onStats 回调）；无 usage 的提供方/非流式路径（本地 Agent、本地检索、回退）只记 model + durationMs（从发送到落字计时）。`runConversation` 统一组装，流式在 `streamAssistant` 落字后补到最后一条消息。
+- 展示：assistant 气泡底部（操作条上方）一行小字，`chats.formatGenMeta` 格式化为「模型 · 耗时 · 速度」，缺失项省略、全缺不渲染。自查并入 `npm run chats:check`（格式断言 + meta 序列化往返）与 `npm run stream:check`（三家统计抽取）。
+
+### 保险库匹配识别做真（项5）
+
+- 新纯函数模块 `src/vaultParse.ts`：`parseVaultCandidates(text, sourceName?)` 在本地解析粘贴文本/密钥文件文本，替代原 Vault 页的写死模拟候选（模拟代码与文案已删除）。支持：① .env 键值对（注释/空值/纯配置噪声过滤、引号剥离、按名推断类型与建议 key）；② JSON 对象（字符串键值展平、嵌套下钻一层）；③ 中英文标签行（账号/密码/密钥/令牌/网址 + 冒号或等号），账号行与相邻（≤4 行）密码行配对为一条 account 候选（account+value 不可拆分），孤立密码行产待补账号候选，孤立账号行不产候选，网址行吸附到相邻候选；④ 强格式启发式（sk-/ghp_/github_pat_/AKIA/xox/AIza/JWT）与 PEM 私钥/证书块。每候选带 confidence（high/medium/low）、来源行号与识别依据 note。
+- UI：保险库页「匹配识别录入」改为粘贴文本框 + 文件选择（读文本本地解析），候选可勾选并可改 key/类型/账号后确认导入（key+type 去重，低置信默认不勾选）；解析为空时如实提示「未识别出候选」。安全：解析器无日志/审计副作用，value 只在内存候选里流转，列表不上屏明文（只显示字符数）。自查 `npm run vaultparse:check`（四类 fixture + 配对 + 空/噪声）。
+
+### 保险库健康检查（项6）
+
+- 新纯函数模块 `src/vaultHealth.ts`：`analyzeVaultHealth(items, now?)`，仅在保险库解锁后由用户手动点击触发，对 `decryptAllItems()` 的内存明文运行，结果只存组件内存、不落盘。检查四类：① 同值复用（account/api key/token 类按值分组，≥2 条互报对方 key 名，high）；② 弱口令（`assessStrength` 分档：<12 位/字符集单一/命中常见弱口令词表为 weak 才报，命中词表或 <8 位为 high）；③ 过期/临期（expiresAt 已过 high、≤7 天 medium，沿用简报口径）；④ 空值（high）/疑似占位符（medium）。**安全红线：Finding 只含条目 key 名与问题描述，绝不含 value**，自查有专门断言（结果序列化后不得出现任何 fixture 值）。UI 在保险库页「健康检查」卡：未解锁提示先解锁，解锁后手动开始、按等级列出条目名+问题+建议；锁定即清结果。自查 `npm run health:check`。
+
+### 命令面板语义检索（项7）
+
+- Ctrl+K 面板文档类结果改两段式：BM25 同步即时出（行为不变）；语义启用且模型就绪时，输入防抖 250ms 后异步跑 `searchKnowledge` 混合检索，回来后经 `src/paletteSearch.ts` 的 `mergePaletteDocHits` 合并重排（混合顺序优先、带 vecScore 的结果打「语义」徽标、BM25 独有项补后、截断 5）。竞态用 `QueryGuard` 序号守卫（旧查询结果不得覆盖新查询；面板关闭 invalidate 在途请求），且组件只采纳与当前 query 一致的异步结果。语义未就绪/失败静默保持 BM25。其它分类（系统/文件/保险库/项目/笔记/待办）行为不变。自查并入 `npm run models:check`（QueryGuard + 合并断言）。
+
+### 聊天记录纳入同步（项8，可选开关）
+
+- 同步面板 ②「同步通道」卡加开关「同步聊天记录」，存独立键 `am_sync_include_chats`（默认关；`sync.loadIncludeChats/saveIncludeChats`）。开时 `buildPayload` 附带 `chats`（全部会话，`SyncPayload.chats?`），包头 counts 含 chats；关时 payload 不带该字段，与此前行为完全一致。导入合并（App `mergeSyncPayload`）：包内有 chats 时按会话 id + updatedAt 经 `mergeById` 合并（新者胜、同 id 不重复追加）并整表落盘；旧包无 chats 字段则完全不动现有会话。自动同步的数据签名仅在开关开时计入 chats。聊天记录仍走同一零知识加密通道；默认不同步的理由（包体积）与开关文案在面板内明示。自查并入 `npm run syncpanel:check`（开关往返、开关关时包无 chats、开时往返保真、合并去重/新者胜、远端较旧不覆盖）。
+
+### Tauri CSP 收紧（项9）
+
+- `src-tauri/tauri.conf.json` 的 `app.security.csp` 由 null 改为最小策略，`devCsp` 保持宽松供 Vite HMR。逐指令理由：
+  - `default-src 'self'`：默认只信本机打包资源，兜底收紧未单列的指令。
+  - `script-src 'self' 'wasm-unsafe-eval'`：脚本只许本地文件；`'wasm-unsafe-eval'` 是 onnxruntime-web（语义模型推理）编译 WASM 的必需项，不放行普通 eval。**配套改动**：主题防闪烁脚本原内联在 index.html，CSP 下会被拦，已外置为 `public/theme-init.js`（逻辑与 theme.ts 同步的注释保留在该文件头），`theme:check` 断言已同步适配。
+  - `style-src 'self' 'unsafe-inline'`：现有组件大量使用内联 style 属性与 style 标签（React 样式、字体），只能放行 inline 样式（样式注入风险远低于脚本）。
+  - `img-src 'self' data: blob: https:`：文档图片/头像含远程 https 图与 data/blob 本地图。
+  - `font-src 'self' data:`：Font Awesome 字体随包本地加载（含 data 兜底）。
+  - `connect-src`：`'self'`（Tauri 内部/本地资源）、`http://127.0.0.1:*` 与 `http://localhost:*`（Ollama 11434、MCP 7361 等本机服务，端口不限）、`ws://127.0.0.1:* ws://localhost:*`（本地 ws 与 dev 残留）、`https://api.openai.com`、`https://api.anthropic.com`（在线模型）、`https://huggingface.co`、`https://hf-mirror.com`、`https://cdn-lfs.huggingface.co`、`https://*.hf.co`（HF 模型文件与 LFS CDN 的实际下载链路）、`https://heytiger.cn`（同步服务与 updater 端点）。
+  - `worker-src 'self' blob:`：transformers.js 的推理 worker 由 blob 创建。
+  - `object-src 'none'`、`base-uri 'self'`、`frame-ancestors 'none'`：禁插件对象、禁 base 篡改、禁被内嵌。
+  - **已知边界**：自定义下载源（任意 HF 镜像域名）与自定义同步端点（非 heytiger.cn 的自建端点）不在白名单内，使用这些高级项时需同步放宽 connect-src；这是「精确放行」取舍下的已知限制。
+  - **未在真实 Tauri 窗口验证**：CSP 只过了配置与前端构建，真机回归清单见待开发清单 P0 与本节末尾说明。
+
+### 一键本地备份/恢复（项10）
+
+- 新模块 `src/backup.ts`（纯逻辑）+ `src/modules/BackupPanel.tsx`（设置页「数据与备份」分类）。导出一个 `.ambak` JSON（format=`answermaker-backup`、version=1、exportedAt），覆盖：业务数据（项目/关联/系统/笔记/待办/日程/账号）、知识库文档 + 切块正文（**向量不备份**，恢复后经 `search.saveChunks` 写回时触发重建）、文件索引、聊天记录、保险库密文存储（`crypto.exportVaultStore` 出 meta + 密文条目，未解锁也能备，明文永不进备份）、保险库附件（密文记录）、设置快照（白名单 `SETTINGS_SNAPSHOT_KEYS`）。
+- **排除清单**（docs 与 UI 同口径）：`am_sync_pass`（记住的同步口令）、`am_api_keys`（明文 API Key 回退存储）、`am_sync_settings` 内的 sessionToken/serverToken/sessionExpiresAt（快照时剥离）、`am_vault`（V0.1 旧版明文）、`am_doc_vectors`（向量可重建）。备份文件本身未加密，UI 提示存放在可信位置。
+- 恢复：选文件 → `parseBackupFile` 校验（format/version 不符拒绝、缺段按空补齐）→ 展示摘要（导出时间 + 各部分条数）→ 二次确认覆盖 → App `restoreBackup` 按各存储既有保存路径写回（状态 setter 的落盘 effect、chats 整表保存、切块 initChunks + 逐文档 saveChunks、保险库 `crypto.restoreVaultStore` 整库替换密文并锁定——恢复后需用备份来源主密码解锁、设置快照只写白名单键）。取舍：保险库缺批量密文写入入口，故在 crypto.ts 新增整库导出/恢复两个函数而非逐条 importVaultItem（后者会用本机口令重加密、改变密文归属）；部分设置（如同步登录态被剥离、主题）在恢复后需重启应用完全生效，恢复结果文案有明示。自查 `npm run backup:check`（组装/摘要/快照白名单与脱敏/排除键/解析校验）。
+
+### 分区懒加载（项11）
+
+- App.tsx 中非聊天分区（Vault/Knowledge/Files/Systems/Projects/Tasks/Mcp/Settings）改 `React.lazy` + 统一 `Suspense` 占位（「正在加载该分区…」）。主 chunk（dist 入口）由 1,037,739 B 降至 361,418 B（−65%）；拆出 chunk：Knowledge ≈530KB（含 pdf/mammoth 等重依赖）、Settings ≈88KB、Vault ≈27KB、Mcp ≈12KB、Tasks ≈9KB、Projects ≈6KB、Files ≈6KB（Systems 较小并入共享 chunk）。
+- 自动同步触发点核查：自动推送与挂载比对逻辑在 SyncPanel 内，本就只在进入设置页（Settings 挂载）时运行，懒加载只把首次进入的挂载推迟到 chunk 到达（毫秒级），触发点不变，故未向 App 层搬移；`syncSession` 等模块级单例是独立模块、不受组件懒加载影响。切页首次加载闪烁由 Suspense 占位兜住。全量自查无回归（各 check 均直打包叶子模块，不依赖 App 的导入方式，无需适配）。
+
+### 界面修复：历史会话卡片布局
+
+- 现象（用户真机截图）：历史面板会话卡片把标题/时间元信息/删除按钮挤在一行 flex 里，元信息被压成窄列逐字断行、删除按钮被压成一字宽。修复：卡片改两行结构（第一行标题 flex:1+min-width:0+省略号、删除按钮 flex-shrink:0+nowrap 并保留原二次确认；第二行元信息整行小字、min-width:0、overflow-wrap 合理设置），新类名 `.history-item/.history-item-top/.history-open/.history-del/.history-meta`，不再复用 `.round-item` 的单行布局；顺带给搜索框（width:100%+box-sizing+min-width:0）与「新建对话/收起历史」按钮行（`.rounds-actions` flex-wrap + 按钮 nowrap）做同类防护。纯 CSS/结构修复，数据与交互逻辑未动；暗色走既有主题变量。**代码审查级修复，真机观感待用户复核。**
+
+### 设置页分类标签重排
+
+- 设置页改左右布局：左侧分类导航（粘性定位；窄窗口 <900px 改顶部横向滚动条），右侧只显示当前分类（组件 state，不落盘）。分类与归属：① 外观（主题三选一 + 重开向导）② 账号与数据（账号隔离面板 + POPO/KM 在线内容登录）③ 同步（SyncPanel 整体 + 聊天记录同步开关在面板 ② 卡内）④ 模型（语义模型 + 聊天模型 + Ollama 运行时（CollapsibleSection 默认折叠，沿用）+ 在线 API + 本地 Agent CLI）⑤ 检索与反馈（召回反馈体检）⑥ 数据与备份（备份/恢复）⑦ 系统与关于（应用更新 + 本地数据与安全）。全部既有区块无一遗漏，功能与数据流零改动。
+- 状态保持：同步分类采用「首次打开后保持挂载」——`syncVisited` 置真后 SyncPanel 常驻、仅以 display:none 隐藏，面板临时状态与自动同步挂载比对不因切分类丢失；其余分类正常卸载重挂（其状态本就在各自数据层/单例中）。视觉：分类标题（.settings-cat-title）+ 卡片标题 + 说明小字三级层次，分类内卡片统一 margin-bottom。暗色走主题变量。**纯布局重排，真机观感待用户复核。**
 
 ## 安装包与自动更新（项4，已落地代码侧）
 

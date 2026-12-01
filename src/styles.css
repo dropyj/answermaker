@@ -227,6 +227,21 @@ summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 .history-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .history-del { flex-shrink: 0; white-space: nowrap; }
 .history-meta { font-size: 11px; margin-top: 4px; min-width: 0; line-height: 1.5; overflow-wrap: break-word; word-break: normal; }
+/* 设置页分类布局（左导航粘性 + 右内容；同步分类保持挂载靠 hidden 切换，不在此处理） */
+.settings-layout { display: flex; gap: 18px; align-items: flex-start; }
+.settings-nav { position: sticky; top: 12px; width: 168px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; }
+.settings-nav-item { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; color: var(--text-2); cursor: pointer; text-align: left; white-space: nowrap; font: inherit; }
+.settings-nav-item:hover { background: var(--surface-2); }
+.settings-nav-item.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.settings-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-content { flex: 1; min-width: 0; }
+.settings-content .card { margin-bottom: 10px; }
+.settings-cat-title { font-size: 16px; margin: 2px 0 12px; color: var(--text); }
+@media (max-width: 900px) {
+  .settings-layout { flex-direction: column; }
+  .settings-nav { position: static; width: 100%; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .settings-content { width: 100%; }
+}
 .badge.kind-chat { background: var(--accent-soft); color: var(--accent-strong); margin-left: 0; }
 .badge.kind-rag { background: #f3e8ff; color: #7a3bb5; margin-left: 0; }
 .badge.kind-search { background: #e6f7ec; color: #1a7f45; margin-left: 0; }

@@ -238,6 +238,22 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
     }
   };
 
+  // 设置分类（布局重排）：左侧分类导航 + 右侧只显示当前分类，纯布局、功能零改动。
+  // 同步分类特殊：首次打开后保持挂载（hidden 不卸载），保住面板临时状态与自动同步挂载逻辑。
+  type SettingsCat = "appearance" | "accounts" | "sync" | "models" | "retrieval" | "data" | "system";
+  const [cat, setCat] = useState<SettingsCat>("appearance");
+  const [syncVisited, setSyncVisited] = useState(false);
+  useEffect(() => { if (cat === "sync") setSyncVisited(true); }, [cat]);
+  const cats: { id: SettingsCat; label: string; icon: string }[] = [
+    { id: "appearance", label: "外观", icon: "fa-solid fa-palette" },
+    { id: "accounts", label: "账号与数据", icon: "fa-solid fa-users-gear" },
+    ...(syncData && onSyncMerge ? [{ id: "sync" as SettingsCat, label: "同步", icon: "fa-solid fa-cloud-arrow-up" }] : []),
+    { id: "models", label: "模型", icon: "fa-solid fa-microchip" },
+    { id: "retrieval", label: "检索与反馈", icon: "fa-solid fa-magnifying-glass-chart" },
+    ...(backupActions ? [{ id: "data" as SettingsCat, label: "数据与备份", icon: "fa-solid fa-database" }] : []),
+    { id: "system", label: "系统与关于", icon: "fa-solid fa-circle-info" },
+  ];
+
   const statusBadge = !tauri
     ? <span className="badge warn">桌面端不可用</span>
     : !checked
@@ -255,8 +271,17 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
   return (
     <div className="panel">
       <h2>设置 Settings</h2>
-
-      <h3>外观</h3>
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="设置分类">
+          {cats.map((c) => (
+            <button key={c.id} className={cat === c.id ? "settings-nav-item on" : "settings-nav-item"} onClick={() => setCat(c.id)}>
+              <i className={c.icon} aria-hidden="true" /> {c.label}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-content">
+      {cat === "appearance" && (<>
+      <h3 className="settings-cat-title">外观</h3>
       <div className="card">
         <div>主题</div>
         <div className="row" style={{ margin: 0 }}>
@@ -278,15 +303,37 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
           </div>
         </div>
       )}
+      </>)}
 
+      {cat === "accounts" && (<>
+      <h3 className="settings-cat-title">账号与数据</h3>
       {accountsData && <AccountsPanel {...accountsData} />}
-      {syncData && onSyncMerge && <SyncPanel data={syncData} onMerge={onSyncMerge} />}
+      </>)}
+
+      {syncVisited && syncData && onSyncMerge && (
+        <div style={{ display: cat === "sync" ? undefined : "none" }}>
+          <h3 className="settings-cat-title">同步</h3>
+          <SyncPanel data={syncData} onMerge={onSyncMerge} />
+        </div>
+      )}
+
+      {cat === "retrieval" && (<>
+      <h3 className="settings-cat-title">检索与反馈</h3>
       <FeedbackPanel docs={feedbackDocs ?? accountsData?.docs ?? []} />
+      </>)}
+
+      {cat === "models" && (<>
+      <h3 className="settings-cat-title">模型</h3>
       <ModelManagerPanel />
       <ChatModelManager />
-      <ApiProvidersPanel />
-      {backupActions && <BackupPanel {...backupActions} />}
+      </>)}
 
+      {cat === "data" && backupActions && (<>
+      <h3 className="settings-cat-title">数据与备份</h3>
+      <BackupPanel {...backupActions} />
+      </>)}
+
+      {cat === "accounts" && (<>
       <h3>在线内容登录（POPO / KM）</h3>
       <p className="hint">
         复用 CodeMaker 同款 OpenID 登录，凭据由 <code>popo-cli</code> 托管，AnswerMaker 不保存 token。
@@ -324,7 +371,9 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
           依赖：<code>popo-cli</code>（<code>npm i -g @popo/cli</code>）。
         </div>
       </div>
+      </>)}
 
+      {cat === "models" && (
       <CollapsibleSection id="ollama-runtime" title="本地模型（Ollama）" summary={ollamaSummary} defaultOpen={false}>
         <div>
           安装：{ollama?.installed ? <span className="badge ok">已安装</span> : <span className="badge warn">未安装</span>}
@@ -349,7 +398,11 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
         </div>
         {localMsg && <div className="dim">{localMsg}</div>}
       </CollapsibleSection>
+      )}
 
+      {cat === "models" && <ApiProvidersPanel />}
+
+      {cat === "models" && (<>
       <h3>本地 Agent CLI</h3>
       <p className="hint">
         选择本地 Agent CLI 后会调用已安装的 CLI；仅支持固定白名单。
@@ -366,7 +419,10 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
         ))}
         {agents.length === 0 && <li className="dim">未检测到本地 Agent CLI。</li>}
       </ul>
+      </>)}
 
+      {cat === "system" && (<>
+      <h3 className="settings-cat-title">系统与关于</h3>
       <h3>应用更新</h3>
       <div className="card">
         <div className="row">
@@ -378,7 +434,9 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
         {updateNote && <p className="notice">{updateNote}</p>}
         <p className="hint">提示：安装包暂无代码签名证书，Windows 首次安装会弹 SmartScreen「未知发布者」，点「更多信息 → 仍要运行」即可；自动更新包有 updater 签名校验，不受影响。</p>
       </div>
+      </>)}
 
+      {cat === "system" && (<>
       <h3>本地数据与安全</h3>
       <ul className="list">
         <li className="card">数据目录（Windows P0）：<span className="mono">%APPDATA%/AnswerMaker/</span></li>
@@ -391,10 +449,13 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
         </li>
         <li className="card">知识库：文本切块 + 本地 BM25；KM/POPO 经 popo-cli 读取；文档与切块存 SQLite。</li>
         <li className="card">MCP 网关：Node 服务端与 CLI 可用，默认端口 7361，Token 鉴权。</li>
-        <li className="card">聊天：Ollama 与本地 Agent CLI 已可用；OpenAI / Claude 已接真实 API（在上方「在线模型 API」配置 Key 后流式调用，Key 优先存保险库；未配置/失败时回退模拟并标注）。</li>
+        <li className="card">聊天：Ollama 与本地 Agent CLI 已可用；OpenAI / Claude 已接真实 API（在「模型 → 在线模型 API」配置 Key 后流式调用，Key 优先存保险库；未配置/失败时回退模拟并标注）。</li>
         <li className="card">审计日志：只记录条目 ID / 工具 / 时间，不记录明文</li>
         <li className="card">版本：AnswerMaker V0.2 · PRD 基线 V1.1（已冻结）</li>
       </ul>
+      </>)}
+        </div>
+      </div>
     </div>
   );
 }
