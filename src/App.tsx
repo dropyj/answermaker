@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import Vault from "./modules/Vault";
-import Knowledge from "./modules/Knowledge";
-import Files from "./modules/Files";
-import Projects, { type SectionKey } from "./modules/Projects";
-import Systems, { SystemHitCard } from "./modules/Systems";
+import type { SectionKey } from "./modules/Projects";
 import CommandPalette from "./modules/CommandPalette";
-import Tasks from "./modules/Tasks";
 import Briefing from "./modules/Briefing";
+
+// 分区懒加载（优化项11）：非聊天分区全部按需加载，瘦身主 chunk；
+// 首次进入某分区时短暂显示 Suspense 占位，chunk 到达后正常挂载。
+// 自动同步的挂载比对在 SyncPanel 内、本就只在进入设置页时触发，懒加载不改变触发点；
+// syncSession 等模块级单例不随组件懒加载受影响（独立模块，首次 import 后常驻）。
+const Vault = lazy(() => import("./modules/Vault"));
+const Knowledge = lazy(() => import("./modules/Knowledge"));
+const Files = lazy(() => import("./modules/Files"));
+const Projects = lazy(() => import("./modules/Projects"));
+const Systems = lazy(() => import("./modules/Systems"));
+const Tasks = lazy(() => import("./modules/Tasks"));
+const Mcp = lazy(() => import("./modules/Mcp"));
+const Settings = lazy(() => import("./modules/Settings"));
 import { parseCreationIntent } from "./dateParse";
 import { setAppExtras } from "./mcpSync";
 import { exportVaultStore, importVaultItem, isUnlocked, listEncItems, restoreVaultStore } from "./crypto";
@@ -17,8 +25,6 @@ import { mergeById, type SyncPayload } from "./sync";
 import { migratePopoAttribution, POPO_DEFAULT_ACCOUNT_ID } from "./accounts";
 import { searchSystems } from "./systems";
 import FileHitCard from "./modules/FileHitCard";
-import Mcp from "./modules/Mcp";
-import Settings from "./modules/Settings";
 import OllamaBootstrap from "./modules/OllamaBootstrap";
 import Onboarding, { isOnboarded, markOnboarded } from "./modules/Onboarding";
 import VaultHitCard from "./modules/VaultHitCard";
@@ -1016,6 +1022,7 @@ const lastUserQuery = (beforeIdx: number) => {
           s.models.includes(prev) || s.models.includes(`${prev}:latest`) ? prev : s.recommended_model
         )} />
 
+        <Suspense fallback={<div className="panel dim">正在加载该分区…</div>}>
         {section === "vault" && <Vault secretReqs={secretReqs} onRefreshSecrets={refreshSecretReqs} projects={projects} links={links} setLinks={setLinks} focusId={focusId} attachments={attachments} setAttachments={setAttachments} />}
         {section === "knowledge" && <Knowledge docs={docs} setDocs={setDocs} files={files} setFiles={setFiles} projects={projects} links={links} setLinks={setLinks} focusId={focusId} accounts={accounts} currentAccountId={currentAccountId} setCurrentAccountId={setCurrentAccountId} />}
         {section === "files" && <Files files={files} setFiles={setFiles} docs={docs} projects={projects} links={links} setLinks={setLinks} focusId={focusId} accounts={accounts} />}
@@ -1024,6 +1031,7 @@ const lastUserQuery = (beforeIdx: number) => {
         {section === "tasks" && <Tasks notes={notes} setNotes={setNotes} todos={todos} setTodos={setTodos} events={events} setEvents={setEvents} projects={projects} focusId={focusId} />}
         {section === "mcp" && <Mcp />}
         {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts, chats: chatSessions }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} onOpenOnboarding={() => setOnboardingOpen(true)} backupActions={{ onExportBackup: exportBackup, onRestoreBackup: restoreBackup }} />}
+        </Suspense>
         {section === "chat" && (
           <div className="chatwrap">
             <div className="chatmain">
