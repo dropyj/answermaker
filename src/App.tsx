@@ -1186,7 +1186,7 @@ const lastUserQuery = (beforeIdx: number) => {
 
             <aside className="rounds">
               <div className="rounds-title">对话轮次 <span className="dim">{rounds.length}</span></div>
-              <div className="row" style={{ margin: "6px 0 8px" }}>
+              <div className="rounds-actions">
                 <button onClick={newConversation}>新建对话</button>
                 <button onClick={() => setHistoryOpen((v) => !v)}>
                   {historyOpen ? "收起历史" : `历史会话${chatSessions.length ? `（${chatSessions.length}）` : ""}`}
@@ -1200,14 +1200,16 @@ const lastUserQuery = (beforeIdx: number) => {
                     onChange={(e) => setHistoryQuery(e.target.value)}
                   />
                   {filterChatSessions(chatSessions, historyQuery).map((s) => (
-                    <div key={s.id} className={s.id === currentSessionId ? "round-item on" : "round-item"}>
-                      <button onClick={() => openSession(s)} title={s.title}>
-                        <span className="round-text">{s.title}</span>
-                      </button>
-                      <div className="dim" style={{ fontSize: 11 }}>
+                    <div key={s.id} className={s.id === currentSessionId ? "history-item on" : "history-item"}>
+                      <div className="history-item-top">
+                        <button className="history-open" onClick={() => openSession(s)} title={s.title}>
+                          <span className="round-text">{s.title}</span>
+                        </button>
+                        <button className="history-del" onClick={() => deleteSession(s.id)}>删除</button>
+                      </div>
+                      <div className="history-meta dim">
                         {new Date(s.updatedAt).toLocaleString()} · {s.messages.filter((m) => m.role === "user").length} 轮 · {MODELS.find((m) => m.id === s.model)?.label ?? s.model}
                       </div>
-                      <button onClick={() => deleteSession(s.id)}>删除</button>
                     </div>
                   ))}
                   {filterChatSessions(chatSessions, historyQuery).length === 0 && (
