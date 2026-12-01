@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 主题自查（界面批·项1）：打包真实的 src/theme.ts 验证纯函数 resolveTheme
 // 的四种组合（system 跟随系统暗/亮、显式 light/dark 覆盖系统）；另静态断言
-// styles.css 含 [data-theme="dark"] 核心暗色变量、index.html 防闪烁内联脚本
-// 含 am_theme 关键字（与 theme.ts 的 key 约定同步）。
+// styles.css 含 [data-theme="dark"] 核心暗色变量、防闪烁脚本（public/theme-init.js，
+// 优化项9 起为配合 CSP 外置）含 am_theme 关键字（与 theme.ts 的 key 约定同步）。
 // 用法：npm run theme:check
 
 import { build } from "esbuild";
@@ -51,11 +51,14 @@ try {
   }
   check("styles.css 暗色块带 color-scheme: dark", darkBlock.includes("color-scheme: dark"));
 
-  // —— index.html 防闪烁内联脚本 ——
+  // —— 主题防闪烁脚本（优化项9 起外置于 public/theme-init.js，CSP 不放行内联脚本） ——
   const html = readFileSync(join(root, "index.html"), "utf8");
-  check("index.html 内联脚本含 am_theme", html.includes('localStorage.getItem("am_theme")'));
-  check("index.html 内联脚本写 data-theme", html.includes("dataset.theme"));
-  check("index.html 内联脚本在 main.tsx 之前", html.indexOf("am_theme") < html.indexOf("/src/main.tsx"));
+  const initJs = readFileSync(join(root, "public/theme-init.js"), "utf8");
+  check("index.html 引用外置 theme-init.js 且在 main.tsx 之前",
+    html.includes('src="/theme-init.js"') && html.indexOf("/theme-init.js") < html.indexOf("/src/main.tsx"));
+  check("index.html 不再有内联主题脚本", !html.includes('localStorage.getItem("am_theme")'));
+  check("theme-init.js 含 am_theme 且写 data-theme",
+    initJs.includes('localStorage.getItem("am_theme")') && initJs.includes("dataset.theme"));
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${failed.length === 0 ? "PASS" : "FAIL"} ${results.length - failed.length}/${results.length}`);
