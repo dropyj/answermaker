@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FileEntry, KnowledgeDoc, Note, Project, SystemEntry, Todo } from "../types";
-import { bm25Search, tokenize } from "../search";
+import type { FileEntry, KnowledgeDoc, Note, Project, SearchHit, SystemEntry, Todo } from "../types";
+import { bm25Search, searchKnowledge, tokenize } from "../search";
+import { QueryGuard, mergePaletteDocHits } from "../paletteSearch";
 import { searchFiles } from "../files";
 import { searchSystems } from "../systems";
 import { listEncItems } from "../crypto";
@@ -13,6 +14,7 @@ export interface PaletteResult {
   sub: string;
   section: SectionKey;
   focusId?: string;
+  semantic?: boolean; // 优化项7：经语义通道召回/加权，显示「语义」徽标
 }
 
 function textScore(query: string, ...fields: string[]): number {
@@ -44,20 +46,51 @@ export default function CommandPalette({
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // 优化项7：两段式检索——BM25 同步即时出结果；混合检索异步回来后合并重排
+  const [hybridHits, setHybridHits] = useState<{ q: string; hits: SearchHit[] } | null>(null);
+  const guardRef = useRef(new QueryGuard());
 
   useEffect(() => {
     if (open) { setQuery(""); setSel(0); window.setTimeout(() => inputRef.current?.focus(), 30); }
   }, [open ]);
   useEffect(() => { setSel(0); }, [query]);
 
+  const docNames = useMemo(
+    () => new Map(docs.filter((d) => d.status === "indexed").map((d) => [d.id, d.name])),
+    [docs],
+  );
+
+  // 异步混合检索：防抖 250ms；序号守卫防旧结果覆盖新查询；面板关闭即作废在途请求。
+  // 语义未启用/模型未就绪/失败时 searchKnowledge 内部静默回退 BM25 等价结果或抛错被吞，
+  // 面板保持 BM25 展示不变。
+  useEffect(() => {
+    if (!open) {
+      guardRef.current.invalidate();
+      setHybridHits(null);
+      return;
+    }
+    const q = query.trim();
+    if (!q || docNames.size === 0) return;
+    const timer = window.setTimeout(() => {
+      const seq = guardRef.current.next();
+      searchKnowledge(q, docNames, 5)
+        .then((hits) => {
+          if (guardRef.current.isCurrent(seq)) setHybridHits({ q, hits });
+        })
+        .catch(() => { /* 静默保持 BM25 */ });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [open, query, docNames]);
+
   const results = useMemo<PaletteResult[]>(() => {
     const q = query.trim();
     if (!q) return [];
     const out: PaletteResult[] = [];
-    // 知识库 BM25（复用聊天检索的同一套实现）
-    const names = new Map(docs.filter((d) => d.status === "indexed").map((d) => [d.id, d.name]));
-    for (const h of bm25Search(q, names, 5)) {
-      out.push({ group: "知识库", label: `《${h.docName}》片段 ${h.chunkIndex + 1}`, sub: h.text.slice(0, 90), section: "knowledge", focusId: h.docId });
+    // 知识库：BM25 即时结果 + 已回来的混合结果合并（优化项7）
+    const names = docNames;
+    const hybrid = hybridHits && hybridHits.q === q ? hybridHits.hits : null;
+    for (const { hit: h, semantic } of mergePaletteDocHits(bm25Search(q, names, 5), hybrid, 5)) {
+      out.push({ group: "知识库", label: `《${h.docName}》片段 ${h.chunkIndex + 1}`, sub: h.text.slice(0, 90), section: "knowledge", focusId: h.docId, semantic });
     }
     for (const s of searchSystems(q, systems, 5)) {
       out.push({ group: "系统导航", label: s.name, sub: s.description || s.url, section: "systems", focusId: s.id });
@@ -81,7 +114,7 @@ export default function CommandPalette({
       if (t.status === "todo" && textScore(q, t.title) > 0) out.push({ group: "待办", label: t.title, sub: t.dueAt ? `截止 ${new Date(t.dueAt).toLocaleString()}` : "无截止时间", section: "tasks", focusId: t.id });
     }
     return out.slice(0, 30);
-  }, [query, docs, files, systems, projects, notes, todos]);
+  }, [query, docNames, hybridHits, files, systems, projects, notes, todos]);
 
   if (!open) return null;
 
@@ -119,6 +152,7 @@ export default function CommandPalette({
                 <button data-idx={i} className={i === sel ? "palette-item on" : "palette-item"} onMouseEnter={() => setSel(i)} onClick={() => choose(r)}>
                   <span className="palette-label">{r.label}</span>
                   <span className="palette-sub">{r.sub}</span>
+                  {r.semantic && <span className="badge">语义</span>}
                   <span className="badge">{r.group}</span>
                 </button>
               </div>

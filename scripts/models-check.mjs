@@ -29,7 +29,7 @@ function check(name, ok, detail = "") {
 try {
   await build({
     stdin: {
-      contents: 'export * from "./models.ts";\nexport * from "./downloadSource.ts";',
+      contents: 'export * from "./models.ts";\nexport * from "./downloadSource.ts";\nexport * from "./paletteSearch.ts";',
       resolveDir: join(root, "src"),
       loader: "ts",
       sourcefile: "models-check-entry.ts",
@@ -136,6 +136,37 @@ try {
   check("下载源设置往返一致且键名固定",
     dlBack.hf === "mirror" && dlBack.ollamaPrefix === "reg.example.com/ns" &&
     mem.get(DOWNLOAD_SOURCE_KEY)?.includes("mirror") && DOWNLOAD_SOURCE_KEY === "am_download_source");
+
+  // ---- 4.5) 命令面板两段式检索纯逻辑（优化项7） ----
+  const { QueryGuard, mergePaletteDocHits } = M;
+  {
+    const g = new QueryGuard();
+    const s1 = g.next();
+    check("QueryGuard：最新序号 isCurrent", g.isCurrent(s1));
+    const s2 = g.next();
+    check("QueryGuard：旧序号被新查询作废", !g.isCurrent(s1) && g.isCurrent(s2));
+    g.invalidate();
+    check("QueryGuard：invalidate 作废全部在途", !g.isCurrent(s2));
+  }
+  {
+    const hit = (docId, chunkIndex, score, vecScore) => ({
+      docId, docName: docId, chunkIndex, text: `t-${docId}-${chunkIndex}`, score,
+      ...(vecScore !== undefined ? { vecScore } : {}),
+    });
+    const bm25 = [hit("a", 0, 9), hit("b", 1, 7), hit("c", 0, 5)];
+    const plain = mergePaletteDocHits(bm25, null, 5);
+    check("合并：无混合结果时原样 BM25 且无语义标",
+      plain.length === 3 && plain.every((p) => !p.semantic) && plain[0].hit.docId === "a");
+    const hybrid = [hit("c", 0, 0.9, 0.8), hit("a", 0, 0.7, 0.4), hit("d", 2, 0.6, 0.95)];
+    const merged = mergePaletteDocHits(bm25, hybrid, 5);
+    check("合并：混合顺序优先、向量命中带语义标、BM25 独有项补后",
+      merged.map((p) => p.hit.docId).join() === "c,a,d,b" &&
+      merged[0].semantic && merged[2].semantic && !merged[3].semantic,
+      merged.map((p) => p.hit.docId).join());
+    check("合并：截断 limit 生效", mergePaletteDocHits(bm25, hybrid, 2).length === 2);
+    const dup = mergePaletteDocHits(bm25, [hit("a", 0, 0.5, 0.3), hit("a", 0, 0.4, 0.2)], 5);
+    check("合并：同一切块去重", dup.filter((p) => p.hit.docId === "a").length === 1);
+  }
 
   // ---- 5) 真实小下载/加载（走缓存；不可用则 SKIP） ----
   try {
