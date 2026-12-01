@@ -13,6 +13,8 @@ const fmtTime = (iso?: string | null) => {
 
 import { useThemePref, type ThemePref } from "../theme";
 import SyncPanel, { type SyncData } from "./SyncPanel";
+import BackupPanel from "./BackupPanel";
+import type { BackupFile } from "../backup";
 import AccountsPanel from "./AccountsPanel";
 import FeedbackPanel from "./FeedbackPanel";
 import ModelManagerPanel from "./ModelManager";
@@ -29,11 +31,15 @@ const THEME_OPTIONS: { id: ThemePref; label: string }[] = [
   { id: "dark", label: "暗色" },
 ];
 
-export default function Settings({ syncData, onSyncMerge, accountsData, feedbackDocs, onOpenOnboarding }: {
+export default function Settings({ syncData, onSyncMerge, accountsData, feedbackDocs, onOpenOnboarding, backupActions }: {
   syncData?: SyncData;
   onSyncMerge?: (payload: SyncPayload) => Promise<string>;
   feedbackDocs?: KnowledgeDoc[];
   onOpenOnboarding?: () => void;
+  backupActions?: {
+    onExportBackup: () => Promise<BackupFile>;
+    onRestoreBackup: (b: BackupFile) => Promise<string>;
+  };
   accountsData?: {
     accounts: Account[];
     setAccounts: Dispatch<SetStateAction<Account[]>>;
@@ -279,6 +285,7 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
       <ModelManagerPanel />
       <ChatModelManager />
       <ApiProvidersPanel />
+      {backupActions && <BackupPanel {...backupActions} />}
 
       <h3>在线内容登录（POPO / KM）</h3>
       <p className="hint">

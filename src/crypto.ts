@@ -149,6 +149,26 @@ async function decryptWith(key: CryptoKey, blob: CipherBlob): Promise<string> {
   return new TextDecoder().decode(pt);
 }
 
+/** 备份导出（优化项10）：当前密文存储快照（meta + 密文条目），绝不含明文。 */
+export async function exportVaultStore(): Promise<{ meta: unknown | null; items: unknown[] }> {
+  await ensureLoaded();
+  return { meta: metaCache, items: [...itemsCache] };
+}
+
+/**
+ * 备份恢复（优化项10）：整库替换密文存储并锁定保险库。
+ * 恢复的密文由备份来源的主密码保护，恢复后需用该主密码重新解锁；
+ * 当前会话密钥立即清除，避免用旧口令误解新密文。
+ */
+export async function restoreVaultStore(meta: unknown | null, items: unknown[]): Promise<void> {
+  await ensureLoaded();
+  lockVault();
+  metaCache = (meta as VaultMeta | null) ?? null;
+  itemsCache = (items as EncVaultItem[]) ?? [];
+  vaultLoaded = true;
+  await persistVault();
+}
+
 export const hasVaultMeta = () => (vaultLoaded ? !!metaCache : !!readLocalMeta());
 
 export function listEncItems(): EncVaultItem[] {

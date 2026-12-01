@@ -10,7 +10,8 @@ import Tasks from "./modules/Tasks";
 import Briefing from "./modules/Briefing";
 import { parseCreationIntent } from "./dateParse";
 import { setAppExtras } from "./mcpSync";
-import { importVaultItem, isUnlocked, listEncItems } from "./crypto";
+import { exportVaultStore, importVaultItem, isUnlocked, listEncItems, restoreVaultStore } from "./crypto";
+import { applySettingsSnapshot, buildBackupFile, collectSettingsSnapshot, type BackupFile } from "./backup";
 import { setAttachmentIndex, type AttachmentRecord } from "./attachments";
 import { mergeById, type SyncPayload } from "./sync";
 import { migratePopoAttribution, POPO_DEFAULT_ACCOUNT_ID } from "./accounts";
@@ -29,7 +30,7 @@ import { useThemePref, watchSystemTheme, type ThemePref } from "./theme";
 import { MessageRefs } from "./modules/MessageRefs";
 import { searchVault } from "./modules/vaultSearch";
 import { searchFiles } from "./files";
-import { chunkText, saveChunks } from "./search";
+import { allChunks, chunkText, saveChunks } from "./search";
 import { call, isTauri } from "./bridge";
 import { uid } from "./types";
 import { installMcpSync, scheduleMcpSync } from "./mcpSync";
@@ -526,6 +527,55 @@ export default function App() {
     return parts.length ? parts.join("；") : "同步包没有可合并的新数据";
   }, [projects, links, systems, notes, todos, events, accounts]);
 
+  // 一键本地备份（优化项10）：组装当前全部数据 + 设置快照（保险库只出密文）
+  const exportBackup = useCallback(async (): Promise<BackupFile> => {
+    // 切块按 docId + chunkIndex 还原为 Record（allChunks 已带索引，按索引落位）
+    const ordered: Record<string, string[]> = {};
+    for (const c of allChunks()) {
+      (ordered[c.docId] ??= []);
+      ordered[c.docId][c.chunkIndex] = c.text;
+    }
+    const vault = await exportVaultStore();
+    return buildBackupFile(
+      {
+        projects, links, systems, notes, todos, events, accounts,
+        docs, chunks: ordered, files, chats: chatSessionsRef.current,
+        vault, attachments,
+      },
+      collectSettingsSnapshot((k) => { try { return localStorage.getItem(k); } catch { return null; } }),
+      Date.now(),
+    );
+  }, [projects, links, systems, notes, todos, events, accounts, docs, files, attachments]);
+
+  // 备份恢复（优化项10）：整包覆盖写回各存储的既有保存路径；保险库整库替换密文并锁定；
+  // 切块经 search.saveChunks 写回（顺带触发向量重建，向量本身不备份）；设置快照只写白名单键。
+  const restoreBackup = useCallback(async (backup: BackupFile): Promise<string> => {
+    const d = backup.data;
+    setProjects(d.projects);
+    setLinks(d.links);
+    setSystems(d.systems);
+    setNotes(d.notes);
+    setTodos(d.todos);
+    setEvents(d.events);
+    setAccounts(d.accounts);
+    setDocs(d.docs);
+    setFiles(d.files);
+    setAttachments(d.attachments);
+    initChunks(d.chunks);
+    for (const [docId, chunks] of Object.entries(d.chunks)) {
+      void saveChunks(docId, chunks);
+    }
+    chatSessionsRef.current = d.chats;
+    setChatSessions(d.chats);
+    void saveChatsDb(d.chats).catch(() => {});
+    newConversation();
+    await restoreVaultStore(d.vault.meta, d.vault.items);
+    const applied = applySettingsSnapshot(backup.settings, (k, v) => {
+      try { localStorage.setItem(k, v); } catch { /* ignore */ }
+    });
+    return `恢复完成：业务数据、文档 ${d.docs.length}、聊天会话 ${d.chats.length}、保险库密文 ${d.vault.items.length} 条已写回；设置快照恢复 ${applied.length} 项（部分设置重启应用后完全生效）。保险库已锁定，请用备份来源的主密码解锁；文档向量将在语义检索使用时重建。`;
+  }, [newConversation]);
+
   // MCP 附加快照（systems/projects/notes/todos/events/accounts）随 knowledge.json 同步
   useEffect(() => {
     setAppExtras({ projects, links, systems, notes, todos, events, accounts });
@@ -973,7 +1023,7 @@ const lastUserQuery = (beforeIdx: number) => {
         {section === "projects" && <Projects projects={projects} setProjects={setProjects} links={links} setLinks={setLinks} docs={docs} files={files} systems={systems} notes={notes} todos={todos} go={go} />}
         {section === "tasks" && <Tasks notes={notes} setNotes={setNotes} todos={todos} setTodos={setTodos} events={events} setEvents={setEvents} projects={projects} focusId={focusId} />}
         {section === "mcp" && <Mcp />}
-        {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts, chats: chatSessions }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} onOpenOnboarding={() => setOnboardingOpen(true)} />}
+        {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts, chats: chatSessions }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} onOpenOnboarding={() => setOnboardingOpen(true)} backupActions={{ onExportBackup: exportBackup, onRestoreBackup: restoreBackup }} />}
         {section === "chat" && (
           <div className="chatwrap">
             <div className="chatmain">
