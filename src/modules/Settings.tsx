@@ -29,10 +29,11 @@ const THEME_OPTIONS: { id: ThemePref; label: string }[] = [
   { id: "dark", label: "暗色" },
 ];
 
-export default function Settings({ syncData, onSyncMerge, accountsData, feedbackDocs }: {
+export default function Settings({ syncData, onSyncMerge, accountsData, feedbackDocs, onOpenOnboarding }: {
   syncData?: SyncData;
   onSyncMerge?: (payload: SyncPayload) => Promise<string>;
   feedbackDocs?: KnowledgeDoc[];
+  onOpenOnboarding?: () => void;
   accountsData?: {
     accounts: Account[];
     setAccounts: Dispatch<SetStateAction<Account[]>>;
@@ -262,6 +263,15 @@ export default function Settings({ syncData, onSyncMerge, accountsData, feedback
         </div>
         <div className="dim">即时生效并保存在本机（am_theme）；「跟随系统」随操作系统深浅色实时切换。侧栏底部也可快捷切换。</div>
       </div>
+
+      {onOpenOnboarding && (
+        <div className="card">
+          <div className="row" style={{ margin: 0 }}>
+            <button onClick={onOpenOnboarding}>重新打开设置向导</button>
+            <span className="dim">首次启动向导：保险库主密码 → 聊天模型 → 数据同步，四步引导（首次启动未走完时会自动打开）。</span>
+          </div>
+        </div>
+      )}
 
       {accountsData && <AccountsPanel {...accountsData} />}
       {syncData && onSyncMerge && <SyncPanel data={syncData} onMerge={onSyncMerge} />}

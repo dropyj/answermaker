@@ -445,3 +445,15 @@ summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 .msg.user .msg-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, .16); color: #fff; }
 .msg-actions-err { font-size: 12px; color: #b3261e; }
 :root[data-theme="dark"] .msg-actions-err { color: #f19a94; }
+
+/* ===== 首次启动向导（界面批·项3，走主题变量，暗色可读） ===== */
+.onboarding-overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; z-index: 1100; padding: 16px; }
+.onboarding-card { background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px; width: 100%; max-width: 560px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 12px 40px rgba(28, 35, 51, .25); }
+.onboarding-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; font-size: 16px; }
+.onboarding-steps { display: flex; gap: 6px; flex-wrap: wrap; }
+.onboarding-body { display: flex; flex-direction: column; gap: 10px; min-height: 150px; }
+.onboarding-body input, .onboarding-body select { width: 100%; }
+.onboarding-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border-soft); padding-top: 12px; }
+.onboarding-next { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.onboarding-next:hover:not(:disabled) { background: var(--accent-strong); }
+.onboarding-summary { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }

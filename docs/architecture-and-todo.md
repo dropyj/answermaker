@@ -535,6 +535,13 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 - 发送流程抽出共用入口：原 `send()` 主体改为 `runConversation(q, base, sendMode)`，composer 发送与重新生成共用同一条路径（分流/回退/落盘逻辑一份）；重新生成以原 user 消息文本与该消息记录的 kind（当时模式）调用，base 为截断到该 user 消息之前的数组，新回复替换旧回复。纯逻辑在 `src/chats.ts`：`prevUserIndex`（定位原问题）、`truncateAt`（截断）、`exportReplyFileName`，断言并入 `npm run chats:check`。
 - user 消息「编辑重发」：截断该消息及其之后全部消息，文本回填 composer 并聚焦，用户改完自行 Enter；截断同样置 chatDirtyRef，防抖落盘保存的是截断后数组（与发送同一条落盘路径）。流式/发送中（sending）操作条按钮禁用，正在流式生成的最后一条回复整条操作条隐藏；不干扰参考收纳区与 Top-N 交互。
 
+## 首次启动向导（界面批·项3，已落地）
+
+- 组件 `src/modules/Onboarding.tsx`：全屏遮罩向导（走主题变量，暗色可读），步骤条 ① 保险库主密码 ② 聊天模型 ③ 数据同步 ④ 完成；每步可「跳过这一步」，头部 × 与底部「跳过整个向导」随时退出。触发：localStorage `am_onboarded` 未设置时 App 在数据加载完成（ready 且无 bootError）后自动打开；关闭（完成/跳过同一出口）写 `am_onboarded=1` 不再自动弹；设置页「重新打开设置向导」按钮手动打开不受 flag 限制（经 App 的 onOpenOnboarding 回调）。
+- ① 主密码：已初始化（hasVaultMeta）显示已设置状态（附当前是否解锁）直接下一步；未设置时内嵌表单（密码 + 确认，至少 8 位、两次一致，与保险库页同一校验口径），调用 `crypto.setupMasterPassword` 既有函数完成设置与解锁，不另写加密。
+- ② 聊天模型：进入本步时经 `ollamaModels.fetchInstalled` 探测 Ollama 与已装模型，已装时给下拉选择、选择即 `setChatModel` 落既有 `am_chat_model` 并广播同步聊天区；服务不可用/无模型时如实提示可跳过、稍后配在线 API 或在设置页下载，本步不阻塞。
+- ③ 同步：只读 `loadSyncSettings()` 的登录态（sessionToken/accountEmail），已登录显示账号，未登录给「去设置页登录」按钮（关闭向导并跳设置页），不新写登录逻辑。④ 完成页汇总三步状态（已设置/未设置、当前模型、同步登录态）与补做入口说明，「开始使用」关闭。
+
 ## 安装包与自动更新（项4，已落地代码侧）
 
 - bundle.resources 打包 server/ 与 cli/；mcp.rs 路径候选打包内优先、开发回退；数据目录可写探测，安装目录只读时回退 %APPDATA%/AnswerMaker/mcp-data 并以 ANSWERMAKER_DATA_DIR 注入服务端进程。

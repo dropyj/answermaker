@@ -19,6 +19,7 @@ import FileHitCard from "./modules/FileHitCard";
 import Mcp from "./modules/Mcp";
 import Settings from "./modules/Settings";
 import OllamaBootstrap from "./modules/OllamaBootstrap";
+import Onboarding, { isOnboarded, markOnboarded } from "./modules/Onboarding";
 import VaultHitCard from "./modules/VaultHitCard";
 import { MODELS, MODES, mockReply, ollamaChatStream, ragFallbackReply, retrieveAsync, searchReply } from "./modules/Chat";
 import { StreamPartialError } from "./streaming";
@@ -239,6 +240,14 @@ export default function App() {
   });
   const [focusId, setFocusId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // 首次启动向导（界面批·项3）：am_onboarded 未设置时挂载后自动打开；
+  // 完成/跳过即落盘不再自动弹；设置页可手动重新打开（不受 flag 限制）。
+  // 自动打开的 effect 在 ready/bootError 声明之后（见下方）。
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const closeOnboarding = useCallback(() => {
+    markOnboarded();
+    setOnboardingOpen(false);
+  }, []);
 
   const go = useCallback((next: SectionKey, focus?: string) => {
     setSection(next);
@@ -246,6 +255,11 @@ export default function App() {
   }, []);
   const [ready, setReady] = useState(false);
   const [bootError, setBootError] = useState("");
+  // 首次启动向导自动打开：数据加载完成且 am_onboarded 未设置时弹一次。
+  useEffect(() => {
+    if (!ready || bootError) return;
+    if (!isOnboarded()) setOnboardingOpen(true);
+  }, [ready, bootError]);
   const [model, setModel] = useState<ModelId>("ollama");
   const [ollamaModel, setOllamaModelState] = useState(() => getChatModel());
   const [installedTags, setInstalledTags] = useState<string[]>([]);
@@ -920,7 +934,7 @@ const lastUserQuery = (beforeIdx: number) => {
         {section === "projects" && <Projects projects={projects} setProjects={setProjects} links={links} setLinks={setLinks} docs={docs} files={files} systems={systems} notes={notes} todos={todos} go={go} />}
         {section === "tasks" && <Tasks notes={notes} setNotes={setNotes} todos={todos} setTodos={setTodos} events={events} setEvents={setEvents} projects={projects} focusId={focusId} />}
         {section === "mcp" && <Mcp />}
-        {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} />}
+        {section === "settings" && <Settings syncData={{ projects, links, systems, notes, todos, events, accounts }} onSyncMerge={mergeSyncPayload} accountsData={{ accounts, setAccounts, docs, setDocs, files, setFiles }} feedbackDocs={docs} onOpenOnboarding={() => setOnboardingOpen(true)} />}
         {section === "chat" && (
           <div className="chatwrap">
             <div className="chatmain">
@@ -1121,6 +1135,12 @@ const lastUserQuery = (beforeIdx: number) => {
           </div>
         )}
       </main>
+      {onboardingOpen && (
+        <Onboarding
+          onClose={closeOnboarding}
+          goSettings={() => { closeOnboarding(); setSection("settings"); }}
+        />
+      )}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} docs={docs} files={files} systems={systems} projects={projects} notes={notes} todos={todos} go={go} />
       {secretReqs.length > 0 && section !== "vault" && (
         <button className="secret-toast" onClick={() => setSection("vault")}>
