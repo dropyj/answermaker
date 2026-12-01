@@ -10,6 +10,7 @@ import {
   hasVaultMeta, isUnlocked, listEncItems, lockVault, migrateLegacyItems, readLegacyItems,
   setupMasterPassword, unlockVault, updateVaultItemMeta, type EncVaultItem,
 } from "../crypto";
+import { parseVaultCandidates, type CandidateConfidence, type VaultCandidate } from "../vaultParse";
 
 const TYPES: VaultType[] = ["ssh key", "api key", "account", "token", "certificate", "file"];
 
@@ -28,14 +29,9 @@ function scheduleClipboardClear(text: string) {
   }, 30_000);
 }
 
-interface Candidate { id: string; name: string; kind: string; prefill: Partial<VaultItem>; confidence: "高" | "中" | "低"; checked: boolean }
-const SCAN_CANDIDATES: Candidate[] = [
-  { id: "c1", name: "~/.ssh/id_ed25519", kind: "私钥头 BEGIN OPENSSH PRIVATE KEY", prefill: { key: "ssh", type: "ssh key", value: "-----BEGIN OPENSSH PRIVATE KEY----- ..." }, confidence: "高", checked: true },
-  { id: "c2", name: "~/.ssh/config", kind: "ssh config Host 块", prefill: { key: "ssh-config", type: "file", value: "Host my-server ..." }, confidence: "中", checked: true },
-  { id: "c3", name: "project/.env", kind: ".env 键值对 OPENAI_API_KEY", prefill: { key: "openai", type: "api key", value: "sk-..." }, confidence: "高", checked: false },
-  { id: "c4", name: "gcp-service-account.json", kind: "服务账号 JSON (type=service_account)", prefill: { key: "gcp", type: "file", value: "{...service_account...}" }, confidence: "高", checked: false },
-  { id: "c5", name: "cert.pem", kind: "证书 BEGIN CERTIFICATE", prefill: { key: "my-cert", type: "certificate", value: "-----BEGIN CERTIFICATE----- ..." }, confidence: "中", checked: false },
-];
+/** 匹配识别候选（优化项5）：真实解析结果 + 勾选态；key/type/account 可在入库前编辑。 */
+interface ParseCandidate extends VaultCandidate { id: string; checked: boolean }
+const CONFIDENCE_LABEL: Record<CandidateConfidence, string> = { high: "高", medium: "中", low: "低" };
 
 export default function Vault({
   secretReqs = [],
@@ -67,8 +63,10 @@ export default function Vault({
   const [legacy, setLegacy] = useState<VaultItem[] | null>(() => readLegacyItems());
   const [form, setForm] = useState<Partial<VaultItem>>({ type: "api key", key: "", value: "", account: "", url: "" });
   const [formHealth, setFormHealth] = useState<{ expiresAt: string; env: VaultEnv | "" }>({ expiresAt: "", env: "" });
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [candidates, setCandidates] = useState<ParseCandidate[]>([]);
   const [scanned, setScanned] = useState("");
+  const [parseText, setParseText] = useState("");
+  const [parseMsg, setParseMsg] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editKey, setEditKey] = useState("");
   const [editType, setEditType] = useState<VaultType>("api key");
@@ -255,14 +253,30 @@ export default function Vault({
     }
   };
 
-  const scan = (label: string) => { setScanned(label); setCandidates(SCAN_CANDIDATES); };
+  /** 匹配识别（优化项5）：本地真实解析粘贴文本/文件文本，候选须逐条确认后入库。 */
+  const runParse = (text: string, sourceLabel: string) => {
+    setError(""); setParseMsg("");
+    const found = parseVaultCandidates(text, sourceLabel);
+    setScanned(sourceLabel);
+    if (found.length === 0) {
+      setCandidates([]);
+      setParseMsg("未识别出候选。可识别：.env 键值对、JSON 对象、账号/密码等标注行、PEM 块与常见密钥格式（sk-/ghp_/AKIA/xox/AIza/JWT）。");
+      return;
+    }
+    // 低置信默认不勾选，其余默认勾选（仍可逐条改）
+    setCandidates(found.map((c, i) => ({ ...c, id: `p${i}`, checked: c.confidence !== "low" })));
+  };
   const importChecked = async () => {
-    const picked = candidates.filter((c) => c.checked);
+    const picked = candidates.filter((c) => c.checked && c.key.trim() && c.value);
     let added = 0;
+    const batchSeen = new Set<string>();
     for (const c of picked) {
-      const key = c.prefill.key ?? c.name; const type = (c.prefill.type as VaultType) ?? "file";
+      const key = c.key.trim(); const type = c.type;
+      const fp = `${key}${type}`;
+      if (batchSeen.has(fp)) continue;
+      batchSeen.add(fp);
       if (encItems.some((i) => i.key === key && i.type === type)) continue; // 指纹去重（key+type）
-      await addVaultItem({ key, value: c.prefill.value ?? "", type, account: c.prefill.account ?? "", url: c.prefill.url ?? "" });
+      await addVaultItem({ key, value: c.value, type, account: c.account ?? "", url: c.url ?? "" });
       added++;
     }
     refresh(); setCandidates([]);
@@ -460,18 +474,57 @@ export default function Vault({
           {form.type === "account" && <p className="hint">account 类型会绑定账号 + 密码并加密保存。</p>}
 
           <h3>匹配识别录入（第二通道）</h3>
-          <div className="row">
-            <button onClick={() => scan("自动扫描 ~/.ssh")}>自动扫描 ~/.ssh</button>
-            <button onClick={() => scan("手动选择文件夹（模拟）")}>选择文件夹扫描</button>
+          <p className="hint">粘贴文本或选择密钥文件（.env / .json / .txt / .pem 等），在本机解析出候选——支持 .env 键值对、JSON、账号/密码标注行、PEM 块与常见密钥格式。解析全程本地进行，候选经逐条确认/编辑后才加密入库。</p>
+          <div className="form" style={{ gridTemplateColumns: "1fr" }}>
+            <textarea
+              rows={5}
+              placeholder={"粘贴待识别文本，如：\nOPENAI_API_KEY=sk-...\n账号：alice@example.com\n密码：..."}
+              value={parseText}
+              onChange={(e) => setParseText(e.target.value)}
+            />
           </div>
+          <div className="row">
+            <button disabled={!parseText.trim()} onClick={() => runParse(parseText, "粘贴文本")}>解析粘贴内容</button>
+            <label className="attach-label">
+              选择文件解析
+              <input type="file" accept=".env,.json,.txt,.pem,.key,.md,.yaml,.yml,.ini,text/plain,application/json" style={{ display: "none" }} onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                void f.text()
+                  .then((text) => runParse(text, f.name))
+                  .catch((err) => setError(err instanceof Error ? err.message : "读取文件失败"));
+              }} />
+            </label>
+            {parseText && <button onClick={() => { setParseText(""); setCandidates([]); setParseMsg(""); }}>清空</button>}
+          </div>
+          {parseMsg && <p className="hint">{parseMsg}</p>}
           {candidates.length > 0 && (
             <div>
-              <p className="hint">{scanned} · 识别候选（模拟结果），勾选确认后才入库（加密保存），并按 key+type 去重：</p>
+              <p className="hint">{scanned} · 识别出 {candidates.length} 条候选，勾选确认后才入库（加密保存），并按 key+type 去重；key / 类型 / 账号可在入库前修改：</p>
               {candidates.map((c) => (
-                <label key={c.id} className="candidate">
+                <div key={c.id} className="candidate" style={{ alignItems: "flex-start" }}>
                   <input type="checkbox" checked={c.checked} onChange={(e) => setCandidates(candidates.map((x) => x.id === c.id ? { ...x, checked: e.target.checked } : x))} />
-                  <span className="mono">{c.name}</span> — {c.kind} · 置信度 <span className="badge">{c.confidence}</span> → 预填 key={c.prefill.key} type={c.prefill.type}
-                </label>
+                  <span style={{ flex: 1 }}>
+                    <span className="row" style={{ margin: 0, flexWrap: "wrap" }}>
+                      <input style={{ width: 160 }} value={c.key} title="key（平台名）"
+                        onChange={(e) => setCandidates(candidates.map((x) => x.id === c.id ? { ...x, key: e.target.value } : x))} />
+                      <select value={c.type} title="类型"
+                        onChange={(e) => setCandidates(candidates.map((x) => x.id === c.id ? { ...x, type: e.target.value as VaultType } : x))}>
+                        {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                      <span className="badge">置信度 {CONFIDENCE_LABEL[c.confidence]}</span>
+                      <span className="dim">{c.note}{c.line ? ` · 第 ${c.line} 行` : ""} · value 已识别（{c.value.length} 字符，不上屏）</span>
+                    </span>
+                    {c.type === "account" && (
+                      <span className="row" style={{ margin: "4px 0 0", flexWrap: "wrap" }}>
+                        <input style={{ width: 220 }} placeholder="account（账号，与密码配对加密）" value={c.account ?? ""}
+                          onChange={(e) => setCandidates(candidates.map((x) => x.id === c.id ? { ...x, account: e.target.value } : x))} />
+                        {c.url && <span className="mono dim">{c.url}</span>}
+                      </span>
+                    )}
+                  </span>
+                </div>
               ))}
               <button onClick={importChecked}>确认导入勾选项（加密）</button>
             </div>

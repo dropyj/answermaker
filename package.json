@@ -46,7 +46,8 @@
     "chats:check": "node scripts/chats-check.mjs",
     "syncpanel:check": "node scripts/sync-panel-check.mjs",
     "md:check": "node scripts/md-check.mjs",
-    "theme:check": "node scripts/theme-check.mjs"
+    "theme:check": "node scripts/theme-check.mjs",
+    "vaultparse:check": "node scripts/vaultparse-check.mjs"
   },
   "type": "module",
   "version": "0.2.0",
