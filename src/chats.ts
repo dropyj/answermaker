@@ -35,6 +35,37 @@ export function filterChatSessions(
   );
 }
 
+/**
+ * 回复操作条（界面批·项2）纯逻辑：
+ * prevUserIndex 找某条消息之前最近的 user 消息下标（重新生成定位原问题）；
+ * truncateAt 截断到某下标之前（编辑重发 / 重新生成共用）；
+ * exportReplyFileName 生成导出 Markdown 的文件名。
+ */
+
+/** idx 之前最近一条 user 消息的下标；没有回 -1。 */
+export function prevUserIndex(messages: ChatMessage[], idx: number): number {
+  for (let i = Math.min(idx, messages.length) - 1; i >= 0; i--) {
+    if (messages[i].role === "user") return i;
+  }
+  return -1;
+}
+
+/** 保留 idx 之前的消息（截断 idx 及其之后），返回新数组（不改原数组）。 */
+export function truncateAt<T>(messages: T[], idx: number): T[] {
+  return messages.slice(0, Math.max(0, idx));
+}
+
+/**
+ * 导出单条回复的文件名：优先会话标题，其次回复正文首个非空行；
+ * 清洗文件名非法字符（\ / : * ? " < > |）与多余空白，截断 40 字，补 .md。
+ */
+export function exportReplyFileName(sessionTitle: string | undefined, text: string): string {
+  const fromText = text.split("\n").map((s) => s.trim()).find(Boolean) ?? "";
+  const raw = (sessionTitle && sessionTitle.trim()) || fromText || "回复";
+  const cleaned = raw.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+  return `${cleaned || "回复"}.md`;
+}
+
 /** 按 updatedAt 倒序（最近使用在前）。 */
 export function sortSessions(sessions: ChatSessionRecord[]): ChatSessionRecord[] {
   return [...sessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));

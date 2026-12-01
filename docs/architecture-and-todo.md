@@ -529,6 +529,12 @@ cargo test --manifest-path src-tauri/Cargo.toml   # 含密钥写入单测
 - 样式收敛（styles.css）：核心表面色收敛到变量（--bg/--surface/--surface-2/--border/--border-soft/--border-strong/--text/--text-2/--hint/--muted/--code-bg/--overlay，浅色值即原硬编码值），`:root[data-theme="dark"]` 给整套暗色值（含 accent 提亮与 color-scheme: dark）；顶栏/侧栏、聊天区与 Markdown（.msg .md 的 pre/code/表格/引用）、卡片、弹窗、同步面板、设置区、命中卡片均走变量。语义 pastel（错误/警告/成功底色、vault-hit、stop 按钮、徽标变体、命中高亮 mark、滚动条）不走表面变量，暗色下以 `[data-theme="dark"]` 覆盖块逐项压暗。少数零散硬编码保留：阴影 rgba(31,45,90,…)、命令面板（设计上恒为深色面板，--panel 回退值）、焦点描边 #a99cf7/#b9b0fa、占位符灰 #a7aec1、品牌渐变 #a78bfa 等，两主题下均可读。
 - 自查 `npm run theme:check`：resolveTheme 四组合、偏好读取容错、styles.css 暗色核心变量齐全、index.html 内联脚本关键字与顺序断言。
 
+## 回复操作条（界面批·项2，已落地）
+
+- assistant 消息底部（参考来源区之后）低调操作条 `.msg-actions`（灰字小按钮、容器 hover/focus 才全显）：复制全文（复制原始 Markdown 文本，「已复制」短反馈，口径同 HitCard）、导出 Markdown（文件名由 `chats.exportReplyFileName` 生成：优先会话标题、其次回复首行，清洗非法字符并截断 40 字；桌面端 `@tauri-apps/plugin-dialog` 的 save 对话框 + `write_text_file` 写出，浏览器回退 Blob 下载；取消对话框不报错）、重新生成（仅最后一条 assistant 且其前存在 user 消息时显示）。
+- 发送流程抽出共用入口：原 `send()` 主体改为 `runConversation(q, base, sendMode)`，composer 发送与重新生成共用同一条路径（分流/回退/落盘逻辑一份）；重新生成以原 user 消息文本与该消息记录的 kind（当时模式）调用，base 为截断到该 user 消息之前的数组，新回复替换旧回复。纯逻辑在 `src/chats.ts`：`prevUserIndex`（定位原问题）、`truncateAt`（截断）、`exportReplyFileName`，断言并入 `npm run chats:check`。
+- user 消息「编辑重发」：截断该消息及其之后全部消息，文本回填 composer 并聚焦，用户改完自行 Enter；截断同样置 chatDirtyRef，防抖落盘保存的是截断后数组（与发送同一条落盘路径）。流式/发送中（sending）操作条按钮禁用，正在流式生成的最后一条回复整条操作条隐藏；不干扰参考收纳区与 Top-N 交互。
+
 ## 安装包与自动更新（项4，已落地代码侧）
 
 - bundle.resources 打包 server/ 与 cli/；mcp.rs 路径候选打包内优先、开发回退；数据目录可写探测，安装目录只读时回退 %APPDATA%/AnswerMaker/mcp-data 并以 ANSWERMAKER_DATA_DIR 注入服务端进程。

@@ -434,3 +434,14 @@ summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 :root[data-theme="dark"] .mini-btn.danger:hover:not(:disabled) { background: #3a2323; border-color: #7c4440; color: #f19a94; }
 :root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #454d61; background-clip: content-box; }
 :root[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #5a6478; background-clip: content-box; }
+
+/* ===== 回复操作条（界面批·项2） ===== */
+.msg-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-top: 8px; opacity: .55; transition: opacity .15s ease; }
+.msg:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
+.msg-actions button { border: 0; background: transparent; padding: 3px 8px; font-size: 12px; color: var(--hint); border-radius: 6px; align-self: auto; display: inline-flex; gap: 5px; align-items: center; }
+.msg-actions button:hover:not(:disabled) { background: var(--surface-2); color: var(--text-2); }
+.msg-actions.user-actions { justify-content: flex-end; margin-top: 6px; }
+.msg.user .msg-actions button { color: rgba(255, 255, 255, .88); }
+.msg.user .msg-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, .16); color: #fff; }
+.msg-actions-err { font-size: 12px; color: #b3261e; }
+:root[data-theme="dark"] .msg-actions-err { color: #f19a94; }

@@ -34,7 +34,7 @@ import { uid } from "./types";
 import { installMcpSync, scheduleMcpSync } from "./mcpSync";
 import { isMcpFollowMain } from "./mcpPrefs";
 import { loadAppData, saveDocs as saveDocsDb, saveFiles as saveFilesDb, saveProjects as saveProjectsDb, saveLinks as saveLinksDb, saveSystems as saveSystemsDb, saveNotes as saveNotesDb, saveTodos as saveTodosDb, saveEvents as saveEventsDb, saveAttachments as saveAttachmentsDb, saveAccounts as saveAccountsDb, saveChats as saveChatsDb } from "./db";
-import { deriveSessionTitle, filterChatSessions, sortSessions, upsertSession } from "./chats";
+import { deriveSessionTitle, exportReplyFileName, filterChatSessions, prevUserIndex, sortSessions, truncateAt, upsertSession } from "./chats";
 import { initChunks } from "./search";
 import { initFeedback } from "./feedback";
 import { initVectors } from "./embeddings";
@@ -112,6 +112,72 @@ async function streamAssistant(
 function MarkdownBody({ text, streaming }: { text: string; streaming?: boolean }) {
   const html = useMemo(() => renderMarkdown(text), [text]);
   return <div className={streaming ? "md streaming" : "md"} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/**
+ * 回复操作条（界面批·项2）：复制全文（原始 Markdown 文本）/ 导出 Markdown /
+ * 重新生成（仅最后一条回复，父级按条件传入 onRegenerate）。生成中由父级整条
+ * 隐藏；sending 时按钮禁用。导出：桌面端走保存对话框 + write_text_file，
+ * 浏览器回退 Blob 下载；用户取消保存对话框不算失败、不给反馈。
+ */
+function MsgActions({ text, fileName, disabled, onRegenerate }: {
+  text: string;
+  fileName: string;
+  disabled: boolean;
+  onRegenerate?: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [exported, setExported] = useState(false);
+  const [exportError, setExportError] = useState("");
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch { /* 剪贴板不可用时静默（与 HitCard 同口径） */ }
+  };
+
+  const doExport = async () => {
+    setExportError("");
+    try {
+      if (isTauri()) {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const path = await save({ defaultPath: fileName, filters: [{ name: "Markdown", extensions: ["md"] }] });
+        if (!path) return; // 用户取消
+        await call("write_text_file", { path, contents: text });
+      } else {
+        const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setExported(true);
+      window.setTimeout(() => setExported(false), 1500);
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="msg-actions">
+      <button disabled={disabled} onClick={() => void copy()} title="复制回复全文（原始 Markdown）">
+        <i className="fa-solid fa-copy" aria-hidden="true" /> {copied ? "已复制" : "复制"}
+      </button>
+      <button disabled={disabled} onClick={() => void doExport()} title="把这条回复导出为 Markdown 文件">
+        <i className="fa-solid fa-download" aria-hidden="true" /> {exported ? "已导出" : "导出 Markdown"}
+      </button>
+      {onRegenerate && (
+        <button disabled={disabled} onClick={() => void onRegenerate()} title="用原问题与当时模式重新生成这条回复（替换本条）">
+          <i className="fa-solid fa-rotate-right" aria-hidden="true" /> 重新生成
+        </button>
+      )}
+      {exportError && <span className="msg-actions-err">导出失败：{exportError}</span>}
+    </div>
+  );
 }
 
 /**
@@ -559,22 +625,24 @@ export default function App() {
     document.getElementById(`msg-${messageIndex}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const send = async () => {
-    const q = input.trim();
-    if (!q || sending) return;
+  /**
+   * 发送流程主体（界面批·项2 抽出）：composer 发送与「重新生成」共用同一条路径。
+   * base 为该轮 user 消息之前的消息数组；sendMode 为该轮模式（重新生成时取原
+   * user 消息记录的 kind，即当时模式）。内部按 ollama/agent/在线 API 分流不变。
+   */
+  const runConversation = async (q: string, base: ChatMessage[], sendMode: ChatMode) => {
     stickBottomRef.current = true; // 自己发新消息：恢复贴底跟随
     setShowScrollDown(false);
     // 聊天记录（项6）：首次发送时生成会话 id，之后本会话变更防抖落盘
     if (!currentSessionId) setCurrentSessionId(uid());
     chatDirtyRef.current = true;
-    const userMsg: ChatMessage = { role: "user", text: q, kind: mode };
-    const history = [...messages, userMsg];
+    const userMsg: ChatMessage = { role: "user", text: q, kind: sendMode };
+    const history = [...base, userMsg];
     setMessages(history);
     setActiveRound(history.length - 1);
-    setInput("");
 
     // 本地搜索：知识库 BM25 + 保险库（默认锁定只搜元数据）
-    if (mode === "search") {
+    if (sendMode === "search") {
       let vaultHits: VaultHit[] = [];
       let locked = false;
       let vaultError = "";
@@ -641,7 +709,7 @@ export default function App() {
     if (model === "agent") {
       const info = agents.find((a) => a.id === agent);
       if (!info?.available) {
-        setMessages([...history, { role: "assistant", kind: mode, text: "未检测到可用的本地 Agent CLI。请在「设置 → 本地 Agent CLI」确认 CodeMaker / Claude Code / Codex 已安装并登录。" }]);
+        setMessages([...history, { role: "assistant", kind: sendMode, text: "未检测到可用的本地 Agent CLI。请在「设置 → 本地 Agent CLI」确认 CodeMaker / Claude Code / Codex 已安装并登录。" }]);
         return;
       }
       setSending(true);
@@ -651,7 +719,7 @@ export default function App() {
           : q;
         const text = await call<string>("agent_run", { agent, prompt });
         setMessages([...history, {
-          role: "assistant", kind: mode, text,
+          role: "assistant", kind: sendMode, text,
           systemHits: systemHits.length ? systemHits : undefined,
           hits: hits.length ? hits : undefined,
           vaultHits: vaultHits.length ? vaultHits : undefined,
@@ -660,7 +728,7 @@ export default function App() {
           sources: sources.length ? sources : undefined,
         }]);
       } catch (e) {
-        setMessages([...history, { role: "assistant", kind: mode, text: `⚠ 本地 Agent 运行失败：${e}` }]);
+        setMessages([...history, { role: "assistant", kind: sendMode, text: `⚠ 本地 Agent 运行失败：${e}` }]);
       } finally { setSending(false); }
       return;
     }
@@ -670,7 +738,7 @@ export default function App() {
       setSending(true);
       setStreamActive(true);
       const template: ChatMessage = {
-        role: "assistant", kind: mode, text: "",
+        role: "assistant", kind: sendMode, text: "",
         systemHits: systemHits.length ? systemHits : undefined,
         hits: hits.length ? hits : undefined,
         vaultHits: vaultHits.length ? vaultHits : undefined,
@@ -745,7 +813,7 @@ export default function App() {
     setSending(true);
     setStreamActive(true);
     const template: ChatMessage = {
-      role: "assistant", kind: mode, text: "",
+      role: "assistant", kind: sendMode, text: "",
       hits: hits.length ? hits : undefined,
       sources: sources.length ? sources : undefined,
       ...fallbackExtras,
@@ -769,10 +837,45 @@ export default function App() {
     }
   };
 
-  const lastUserQuery = (beforeIdx: number) => {
+  
+  const send = async () => {
+    const q = input.trim();
+    if (!q || sending) return;
+    setInput("");
+    await runConversation(q, messages, mode);
+  };
+
+  /** 重新生成（仅最后一条回复）：以原 user 消息与当时模式重走发送流程，替换该条回复。 */
+  const regenerateLast = async (assistantIdx: number) => {
+    if (sending) return;
+    const j = prevUserIndex(messages, assistantIdx);
+    if (j < 0) return;
+    const prev = messages[j];
+    await runConversation(prev.text, truncateAt(messages, j), prev.kind ?? mode);
+  };
+
+  /**
+   * 编辑重发：截断该 user 消息及其之后全部消息，文本回填输入框并聚焦，
+   * 用户改完自行 Enter 发送。截断同样置 chatDirtyRef，防抖落盘保存截断后数组。
+   */
+  const editResend = (idx: number) => {
+    if (sending) return;
+    const text = messages[idx].text;
+    chatDirtyRef.current = true;
+    setMessages(truncateAt(messages, idx));
+    setActiveRound(null);
+    setInput(text);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+const lastUserQuery = (beforeIdx: number) => {
     for (let i = beforeIdx - 1; i >= 0; i--) if (messages[i].role === "user") return messages[i].text;
     return "";
   };
+
+  // 回复操作条（界面批·项2）：最后一条 assistant 下标与导出文件名用的会话标题
+  const lastAssistantIdx = messages.reduce((acc, m, i) => (m.role === "assistant" ? i : acc), -1);
+  const exportTitle = chatSessions.find((s) => s.id === currentSessionId)?.title ?? deriveSessionTitle(messages);
 
   const agentInfo = agents.find((a) => a.id === agent);
   const loadingLabel = model === "agent"
@@ -848,6 +951,23 @@ export default function App() {
                     {m.vaultLocked && (
                       <div className="dim" style={{ marginTop: 6 }}>
                         保险库已锁定，密码明文未参与检索；到「保险库」解锁后可搜索密码内容。
+                      </div>
+                    )}
+                    {m.role === "assistant" && !(streamActive && i === messages.length - 1) && (
+                      <MsgActions
+                        text={m.text}
+                        fileName={exportReplyFileName(exportTitle, m.text)}
+                        disabled={sending}
+                        onRegenerate={i === lastAssistantIdx && prevUserIndex(messages, i) >= 0
+                          ? () => void regenerateLast(i)
+                          : undefined}
+                      />
+                    )}
+                    {m.role === "user" && (
+                      <div className="msg-actions user-actions">
+                        <button disabled={sending} onClick={() => editResend(i)} title="编辑重发：将截断这条消息之后的全部对话，文本回填到输入框，改完按 Enter 发送">
+                          <i className="fa-solid fa-pen" aria-hidden="true" /> 编辑重发
+                        </button>
                       </div>
                     )}
                   </div>

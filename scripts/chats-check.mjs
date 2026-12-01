@@ -24,6 +24,7 @@ try {
   const {
     sessionTitle, deriveSessionTitle, filterChatSessions,
     sortSessions, upsertSession, serializeSessions, parseSessions,
+    prevUserIndex, truncateAt, exportReplyFileName,
   } = await import(pathToFileURL(bundlePath).href);
 
   // —— 标题生成 ——
@@ -79,6 +80,29 @@ try {
   check("形状不合法条目被丢弃、缺省字段补齐",
     mixed.length === 2 && mixed[1].id === "ok" && mixed[1].model === "" && mixed[1].mode === "chat",
     `保留 ${mixed.length} 条`);
+
+  // —— 回复操作条纯逻辑（界面批·项2） ——
+  const convo = [
+    { role: "assistant", text: "欢迎" },
+    { role: "user", text: "问题一" },
+    { role: "assistant", text: "回答一" },
+    { role: "user", text: "问题二" },
+    { role: "assistant", text: "回答二" },
+  ];
+  check("prevUserIndex 找最近 user", prevUserIndex(convo, 4) === 3 && prevUserIndex(convo, 2) === 1);
+  check("prevUserIndex 无 user 回 -1", prevUserIndex(convo, 0) === -1 && prevUserIndex(convo, 1) === -1);
+  check("truncateAt 截断到下标前且不改原数组",
+    truncateAt(convo, 3).length === 3 && convo.length === 5 && truncateAt(convo, 0).length === 0);
+  check("exportReplyFileName 优先会话标题",
+    exportReplyFileName("部署问题汇总", "正文首行") === "部署问题汇总.md");
+  check("exportReplyFileName 无标题取正文首行",
+    exportReplyFileName(undefined, "\n\n  第一段内容\n第二段") === "第一段内容.md");
+  check("exportReplyFileName 清洗非法字符",
+    exportReplyFileName('a/b:c*d?e"f<g>h|i\\j', "") === "a b c d e f g h i j.md");
+  check("exportReplyFileName 空回退「回复.md」",
+    exportReplyFileName("  ", "  \n ") === "回复.md");
+  check("exportReplyFileName 截断 40 字",
+    exportReplyFileName("长".repeat(50), "").length === 43);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
